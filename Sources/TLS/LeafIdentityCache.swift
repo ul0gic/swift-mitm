@@ -9,11 +9,6 @@ enum LeafIdentityCacheError: Error, Equatable, Sendable {
 final class LeafIdentityCache: Sendable {
     typealias Mint = @Sendable (String) throws -> MintedIdentity
 
-    struct Snapshot: Equatable, Sendable {
-        let cachedHosts: [String]
-        let pendingHostCount: Int
-    }
-
     private struct State {
         var identities: [String: MintedIdentity] = [:]
         var recency: [String] = []
@@ -43,20 +38,6 @@ final class LeafIdentityCache: Sendable {
         self.maximumEntries = maximumEntries
         self.maximumPendingMints = maximumPendingMints
         self.mint = { try authority.mintIdentity(forHost: $0) }
-        precondition(maximumEntries > 0)
-        precondition(maximumPendingMints > 0)
-    }
-
-    init(
-        threadPool: NIOThreadPool,
-        maximumEntries: Int,
-        maximumPendingMints: Int,
-        mint: @escaping Mint
-    ) {
-        self.threadPool = threadPool
-        self.maximumEntries = maximumEntries
-        self.maximumPendingMints = maximumPendingMints
-        self.mint = mint
         precondition(maximumEntries > 0)
         precondition(maximumPendingMints > 0)
     }
@@ -94,12 +75,6 @@ final class LeafIdentityCache: Sendable {
         case .rejected:
             promise.fail(LeafIdentityCacheError.pendingCapacityExceeded)
             return promise.futureResult
-        }
-    }
-
-    func snapshot() -> Snapshot {
-        state.withLockedValue { state in
-            Snapshot(cachedHosts: state.recency, pendingHostCount: state.waiters.count)
         }
     }
 
