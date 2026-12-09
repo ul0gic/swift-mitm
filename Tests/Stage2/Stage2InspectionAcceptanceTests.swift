@@ -39,6 +39,65 @@ final class Stage2InspectionAcceptanceTests: XCTestCase {
         }
     }
 
+    func testSyntheticReplayHEADPreservesGzipMetadataWithoutTruncation() async throws {
+        let coding = HTTPHeaderField(name: "content-encoding", value: "gzip")
+        let rule = HTTPRule(
+            id: "synthetic-head",
+            match: HTTPRuleMatch(phase: .request, method: "HEAD"),
+            action: .respond(status: 200, headers: [coding], body: Data())
+        )
+        let reset = try HTTPFault(direction: .response, resetAfterBytes: 1)
+        let rules = [
+            rule,
+            HTTPRule(id: "synthetic-get", match: HTTPRuleMatch(phase: .request, method: "GET"),
+                     action: .respond(status: 200, headers: [], body: Data([1, 2]))),
+            HTTPRule(id: "partial-get", match: HTTPRuleMatch(phase: .response, method: "GET"), action: .fault(reset))
+        ]
+        let configuration = try HTTPControlConfiguration(rules: rules, limits: HTTPControlLimits())
+        let inspection = try InspectionConfiguration(budget: InspectionMemoryBudget(), maximumActiveBodies: 1)
+        try await stage2WithInspectionWire(
+            controlRuntime: HTTPControlRuntime(configuration: configuration),
+            inspectionConfiguration: inspection
+        ) { peer in
+            let destination = try XCTUnwrap(URL(string: "http://127.0.0.1:\(peer.origin.port)/resource"))
+            for method in ["GET", "HEAD", "HEAD"] {
+                let request = ReplayRequest(
+                    source: ReplaySource(requestID: UUID(), representation: .original),
+                    destination: destination,
+                    method: method, headers: [], body: [], bodyIsComplete: true, useControls: true
+                )
+                let sink = Stage2ReplayEvents()
+                do {
+                    let result = try await peer.proxy.replay(request, responseSink: sink)
+                    XCTAssertEqual(method, "HEAD", "Expected GET to reset after one byte")
+                    XCTAssertEqual(result.status, 200)
+                } catch HTTPControlError.cancelled {
+                    XCTAssertEqual(method, "GET", "Unexpected HEAD cancellation")
+                }
+                let drain = await peer.inspector.drain()
+                XCTAssertTrue(drain.drained)
+                XCTAssertFalse(drain.observationLossDetected)
+                let started = try XCTUnwrap(sink.events.first)
+                guard case let .started(_, requestID, _, _) = started else { return XCTFail("Missing replay start") }
+                let response = peer.inspected.events.filter {
+                    $0.requestID == requestID && $0.representation == .effective && $0.direction == .response
+                }
+                if method == "GET" {
+                    guard response.count == 3, case .head = response[0].payload,
+                          case let .decodedBody(bytes) = response[1].payload,
+                          case .diagnostic(.incompleteTransport) = response[2].payload
+                    else { return XCTFail("Expected a partial response and terminal diagnostic, got \(response)") }
+                    XCTAssertEqual(bytes, [1])
+                    continue
+                }
+                guard response.count == 2, case let .head(headers) = response[0].payload, case .end = response[1].payload
+                else { return XCTFail("Expected the synthetic response head and end, got \(response)") }
+                XCTAssertTrue(headers.contains(coding))
+            }
+            XCTAssertEqual(peer.origin.acceptedConnections, 0)
+        }
+    }
+
     func testSSEEventRangesAcrossReadsAndGzipMembers() async throws {
         let first = Array("data: €\r\n\r".utf8)
         let second = Array("data: second\n\n".utf8)

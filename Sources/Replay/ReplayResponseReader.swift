@@ -17,7 +17,7 @@ struct ReplayResponseReader: Sendable {
         let invocation = execution.invocation
         controls = ReplayResponseControls(
             controls: invocation.controls,
-            inheritedFaults: invocation.faults,
+            inheritedFault: invocation.responseFault,
             attemptID: invocation.identity.attemptID,
             responseSink: invocation.responseSink,
             observation: execution.server.sink as? ObservationCaptureSink
@@ -85,21 +85,14 @@ struct ReplayResponseReader: Sendable {
     private mutating func receiveEnd(_ trailers: HTTPHeaders?) async throws -> ReplayResult? {
         guard let status else { return nil }
         timing.finishResponse()
-        try await controls.end()
-        let invocation = execution.invocation
-        if let trailers, !trailers.isEmpty {
-            let fields = ExplicitHTTPProxyHandler.fields(trailers)
-            execution.server.sink.receive(.responseTrailers(requestID: invocation.identity.requestID, headers: fields))
-            if !controls.representationChanged {
-                try await invocation.responseSink.receive(.trailers(
-                    attemptID: invocation.identity.attemptID,
-                    requestID: invocation.identity.requestID,
-                    headers: fields
-                ))
-            }
+        let requestID = execution.invocation.identity.requestID
+        let fields = trailers.map(ExplicitHTTPProxyHandler.fields) ?? []
+        if !fields.isEmpty {
+            execution.server.sink.receive(.responseTrailers(requestID: requestID, headers: fields))
         }
+        try await controls.end(trailers: fields)
         execution.server.sink.receive(.responseEnd(
-            requestID: invocation.identity.requestID,
+            requestID: requestID,
             truncated: capture.truncated
         ))
         return result(status: status, measurement: try timing.measurement())

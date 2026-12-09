@@ -1,13 +1,17 @@
-public extension HTTPControlDecision {
-    func selectedFault(direction: HTTPFaultDirection) throws -> HTTPFault? {
-        let matching = faults.filter { $0.direction == direction }
-        guard let first = matching.first else { return nil }
+extension HTTPControlDecision {
+    public func selectedFault(direction: HTTPFaultDirection) throws -> HTTPFault? {
+        try selectedFault(direction: direction, inheriting: nil)
+    }
+
+    func selectedFault(direction: HTTPFaultDirection, inheriting inherited: HTTPFault?) throws -> HTTPFault? {
+        var matching = faults.lazy.filter { $0.direction == direction }.makeIterator()
+        guard let first = inherited ?? matching.next() else { return nil }
         var delay = first.delayMilliseconds
         var rate = first.bytesPerSecond
         var burst = first.burstBytes
         var reset = first.resetAfterBytes
         var scope = first.resetScope
-        for fault in matching.dropFirst() {
+        while let fault = matching.next() {
             guard fault.delayMilliseconds <= 30_000 - delay else { throw HTTPControlError.invalidConfiguration }
             delay += fault.delayMilliseconds
             burst = min(burst, fault.burstBytes)

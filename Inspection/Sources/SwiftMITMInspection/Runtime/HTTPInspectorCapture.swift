@@ -136,10 +136,10 @@ extension HTTPInspector {
         }
         sequences.withLock { _ = $0.removeValue(forKey: id) }
         ingress.withLock { value in
-            value.active.remove(id)
+            value.active.removeValue(forKey: id)
             value.failed = value.failed.filter { $0.id != id }
             value.ended = value.ended.filter { $0.id != id }
-            value.closedSockets.remove(id)
+            value.finishedExchanges.remove(id)
         }
     }
 }

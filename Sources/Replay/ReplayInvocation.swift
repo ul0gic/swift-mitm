@@ -45,7 +45,8 @@ struct ReplayInvocation: Sendable {
     let prepared: ReplayPreparedRequest
     let identity: ReplayIdentity
     let controls: ReplayControls?
-    let faults: [HTTPFault]
+    let requestFault: HTTPFault?
+    let responseFault: HTTPFault?
     let responseSink: any ReplayResponseSink
 
     func respond(
@@ -54,28 +55,40 @@ struct ReplayInvocation: Sendable {
         body: Data,
         server: ProxyServer
     ) async throws -> ReplayResult {
-        let response = CapturedResponseHead(
+        let observation = server.sink as? ObservationCaptureSink
+        var response = CapturedResponseHead(
             requestID: identity.requestID,
             timestamp: Date(),
             status: status,
             version: .http11,
             headers: headers
         )
+        response.observationScope = .responseOnly
         var processor = ReplayResponseControls(
             controls: controls,
-            inheritedFaults: faults,
+            inheritedFault: responseFault,
             attemptID: identity.attemptID,
             responseSink: responseSink,
-            observation: server.sink as? ObservationCaptureSink
+            observation: observation
         )
-        try await processor.head(response)
-        var offset = 0
-        while offset < body.count {
-            let end = min(offset + 65_536, body.count)
-            try await processor.body(Array(body[offset..<end]), requestID: identity.requestID)
-            offset = end
+        do {
+            try await processor.head(response)
+            var offset = 0
+            while offset < body.count {
+                let end = min(offset + 65_536, body.count)
+                try await processor.body(Array(body[offset..<end]), requestID: identity.requestID)
+                offset = end
+            }
+            try await processor.end()
+        } catch {
+            if processor.effectiveStatus != nil {
+                observation?.receiveEffective(.streamError(
+                    requestID: identity.requestID,
+                    message: "Synthetic replay response did not complete"
+                ))
+            }
+            throw error
         }
-        try await processor.end()
         let result = identity.result(
             status: processor.effectiveStatus ?? status,
             responseBodyBytes: processor.effectiveBodyBytes,

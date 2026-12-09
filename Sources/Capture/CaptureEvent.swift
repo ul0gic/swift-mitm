@@ -93,6 +93,11 @@ public struct CapturedRequestHead: Sendable {
 }
 
 public struct CapturedResponseHead: Sendable {
+    package enum ObservationScope: Sendable {
+        case exchange
+        case responseOnly
+    }
+
     package enum RequestMethod: Sendable {
         case head
         case connect
@@ -122,6 +127,7 @@ public struct CapturedResponseHead: Sendable {
     public let version: HTTPProtocolVersion
     public let headers: [HTTPHeaderField]
     package private(set) var requestMethod: RequestMethod?
+    package internal(set) var observationScope: ObservationScope = .exchange
 
     public init(
         requestID: UUID,
