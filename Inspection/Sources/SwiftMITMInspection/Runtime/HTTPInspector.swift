@@ -47,20 +47,21 @@ public final class HTTPInspector: HTTPObservationSink, WebSocketObservationSink 
         var items: [Item] = []
         var losses: [Key: InspectionDiagnostic] = [:]
         var failed: Set<Key> = []
-        var active: Set<UUID> = []
+        var active: [UUID: CapturedResponseHead.ObservationScope] = [:]
         var queuedBytes = 0
         var running = false
         var accepting = true
         var stopping = false
         var callbackInFlight = false
         var ended: Set<Key> = []
-        var closedSockets: Set<UUID> = []
+        var finishedExchanges: Set<UUID> = []
         var baseReservationActive = true
         var observationLossDetected = false
     }
 
     struct Exchange {
         var path: String
+        let requestMethod: CapturedResponseHead.RequestMethod
         var extensions: [String] = []
         var upgraded: Bool
         var charge: Int
@@ -120,7 +121,7 @@ public final class HTTPInspector: HTTPObservationSink, WebSocketObservationSink 
             direction: key.direction,
             representation: representation
         ))
-        admit(key: represented, charge: charge, terminal: event) { .capture(event) }
+        admit(key: represented, charge: charge, event: event) { .capture(event) }
     }
 
     public func receiveBody(_ observation: HTTPBodyObservation, bytes: UnsafeRawBufferPointer) {

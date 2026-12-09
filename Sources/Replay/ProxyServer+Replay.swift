@@ -56,7 +56,8 @@ extension ProxyServer {
             prepared: try ReplayPreparedRequest(effective),
             identity: identity,
             controls: controls,
-            faults: decision?.faults ?? [],
+            requestFault: try decision?.selectedFault(direction: .request),
+            responseFault: try decision?.selectedFault(direction: .response),
             responseSink: responseSink
         )
         if let decision, case let .respond(status, _, body) = decision.action {

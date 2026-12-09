@@ -4,6 +4,7 @@ import SwiftMITM
 final class HTTPInspectionBody {
     let context: HTTPBodyObservation
     let codingChain: [ContentCoding]
+    private let inspectContent: Bool
     private let configuration: InspectionConfiguration
     private let deliver: (
         HTTPBodyObservation,
@@ -37,6 +38,7 @@ final class HTTPInspectionBody {
         headers: [HTTPHeaderField],
         path: String,
         status: Int?,
+        inspectContent: Bool,
         configuration: InspectionConfiguration,
         deliver: @escaping (
             HTTPBodyObservation,
@@ -47,9 +49,10 @@ final class HTTPInspectionBody {
         ) -> Void
     ) throws {
         self.context = context
+        self.inspectContent = inspectContent
         self.configuration = configuration
         self.deliver = deliver
-        let chain = try Self.codings(headers)
+        let chain = inspectContent ? try Self.codings(headers) : []
         codingChain = chain
         decoders = try chain.reversed().map { try ContentDecoder(coding: $0, budget: configuration.budget) }
         pending = Array(repeating: [], count: decoders.count)
@@ -60,7 +63,9 @@ final class HTTPInspectionBody {
         let charge = headers.reduce(path.utf8.count + 1024) { $0 + $1.name.utf8.count + $1.value.utf8.count }
         guard configuration.budget.reserve(charge) else { throw InspectionBudgetError.capacityExceeded }
         metadataReservation = charge
-        try configureMedia(headers: headers, path: path, status: status)
+        if inspectContent {
+            try configureMedia(headers: headers, path: path, status: status)
+        }
         output(.head(headers))
     }
 
@@ -137,7 +142,7 @@ final class HTTPInspectionBody {
     }
 
     func accept(_ bytes: [UInt8]) throws {
-        guard !terminal else { return }
+        guard !terminal, inspectContent else { return }
         wireOffset += UInt64(bytes.count)
         if decoders.isEmpty {
             try bytes.withUnsafeBytes { try consume($0) }

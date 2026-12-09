@@ -331,13 +331,6 @@ extension ProxyServer {
         }
     }
 
-    func makeUpstreamConfiguration(alpn: String) throws -> TLSConfiguration {
-        try ProxyTLSRuntime.makeUpstreamConfiguration(
-            upstreamPolicy: upstreamPolicy,
-            applicationProtocols: [alpn]
-        )
-    }
-
     private var streamConfiguration: NIOHTTP2Handler.StreamConfiguration {
         var configuration = NIOHTTP2Handler.StreamConfiguration()
         configuration.targetWindowSize = targetWindowSize

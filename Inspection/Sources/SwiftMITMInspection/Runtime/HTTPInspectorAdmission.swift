@@ -49,16 +49,16 @@ extension HTTPInspector {
         }
     }
 
-    func admit(key: Key, charge: Int, terminal: CaptureEvent? = nil, create: () -> Input) {
+    func admit(key: Key, charge: Int, event: CaptureEvent? = nil, create: () -> Input) {
         let schedule = ingress.withLock { state in
             guard state.accepting else { return false }
-            switch admitExchange(key, state: &state) {
+            switch admitExchange(key, event: event, state: &state) {
             case .admitted: break
             case let .rejected(schedule): return schedule
             }
-            recordTerminal(terminal, key: key, state: &state)
+            recordTerminal(event, key: key, state: &state)
             if state.failed.contains(key) {
-                guard terminal != nil, !state.running else { return false }
+                guard event != nil, !state.running else { return false }
                 state.running = true
                 return true
             }
@@ -81,20 +81,34 @@ extension HTTPInspector {
         }
     }
 
-    private func admitExchange(_ key: Key, state: inout Ingress) -> Admission {
-        guard !state.active.contains(key.id) else { return .admitted }
-        if state.active.count >= configuration.maximumActiveBodies {
-            state.observationLossDetected = true
-            guard state.losses.count < configuration.maximumQueuedItems else { return .rejected(schedule: false) }
-            state.losses[key] = .capacityExceeded
-            if state.running {
+    private func admitExchange(_ key: Key, event: CaptureEvent?, state: inout Ingress) -> Admission {
+        guard state.active[key.id] == nil else { return .admitted }
+        let scope: CapturedResponseHead.ObservationScope
+        if key.representation == .effective, key.direction == .response {
+            guard case let .responseHead(head)? = event else {
+                if event == nil { return reject(key, reason: .unavailableInput, state: &state) }
                 return .rejected(schedule: false)
             }
-            state.running = true
-            return .rejected(schedule: true)
+            scope = head.observationScope
+        } else {
+            scope = .exchange
         }
-        state.active.insert(key.id)
+        guard state.active.count < configuration.maximumActiveBodies else {
+            return reject(key, reason: .capacityExceeded, state: &state)
+        }
+        state.active[key.id] = scope
         return .admitted
+    }
+
+    private func reject(_ key: Key, reason: InspectionDiagnostic, state: inout Ingress) -> Admission {
+        state.observationLossDetected = true
+        guard state.losses[key] == nil, state.losses.count < configuration.maximumQueuedItems else {
+            return .rejected(schedule: false)
+        }
+        state.losses[key] = reason
+        guard !state.running else { return .rejected(schedule: false) }
+        state.running = true
+        return .rejected(schedule: true)
     }
 
     private func recordTerminal(_ event: CaptureEvent?, key: Key, state: inout Ingress) {
@@ -111,8 +125,13 @@ extension HTTPInspector {
                 direction: .response,
                 representation: key.representation
             )))
-        case .webSocketClose?: state.closedSockets.insert(key.id)
-        default: break
+        case .webSocketClose?:
+            state.finishedExchanges.insert(key.id)
+            return
+        default: return
+        }
+        if state.active[key.id] == .responseOnly, key.representation == .effective, key.direction == .response {
+            state.finishedExchanges.insert(key.id)
         }
     }
 

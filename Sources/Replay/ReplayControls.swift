@@ -87,51 +87,51 @@ final class ReplayControls: Sendable {
 }
 
 struct ReplayFaultPacer: Sendable {
-    private var schedules: [HTTPFaultSchedule]
+    private var schedule: HTTPFaultSchedule?
 
-    init(_ faults: [HTTPFault], direction: HTTPFaultDirection) {
-        let now = NIODeadline.now().uptimeNanoseconds
-        schedules = faults.filter { $0.direction == direction }
-            .map { HTTPFaultSchedule(fault: $0, startNanoseconds: now) }
+    init(_ fault: HTTPFault? = nil) {
+        schedule = fault.map { HTTPFaultSchedule(fault: $0, startNanoseconds: NIODeadline.now().uptimeNanoseconds) }
     }
 
-    mutating func beforeHead() async throws {
+    func beforeHead() async throws {
+        if let schedule {
+            _ = try await Self.availableBytes(for: schedule)
+        } else {
+            try Task.checkCancellation()
+        }
+    }
+
+    private static func availableBytes(for schedule: HTTPFaultSchedule) async throws -> Int {
         while true {
             try Task.checkCancellation()
-            let now = NIODeadline.now().uptimeNanoseconds
-            var allowances: [HTTPFaultAllowance] = []
-            for index in schedules.indices { allowances.append(schedules[index].next(nowNanoseconds: now)) }
-            guard !allowances.contains(where: { $0.reset != nil }) else { throw HTTPControlError.cancelled }
-            let wait = allowances.map(\.waitNanoseconds).max() ?? 0
-            if wait == 0 {
-                return
-            }
-            try await Task.sleep(nanoseconds: wait)
+            let allowance = schedule.next(nowNanoseconds: NIODeadline.now().uptimeNanoseconds)
+            guard allowance.reset == nil else { throw HTTPControlError.cancelled }
+            if allowance.waitNanoseconds == 0 { return allowance.bytes }
+            try await Task.sleep(nanoseconds: allowance.waitNanoseconds)
         }
     }
 
     mutating func send(_ bytes: [UInt8], emit: ([UInt8]) async throws -> Void) async throws {
-        guard !schedules.isEmpty else { try await emit(bytes); return }
-        for index in schedules.indices { try schedules[index].enqueue(bytes: bytes.count) }
+        guard var schedule else { try await emit(bytes); return }
+        defer { self.schedule = schedule }
+        try schedule.enqueue(bytes: bytes.count)
         var offset = 0
         while offset < bytes.count {
-            try await beforeHead()
-            let now = NIODeadline.now().uptimeNanoseconds
-            var count = bytes.count - offset
-            for index in schedules.indices { count = min(count, schedules[index].next(nowNanoseconds: now).bytes) }
+            let count = try await Self.availableBytes(for: schedule)
             guard count > 0 else { throw HTTPControlError.invalidConfiguration }
-            try await emit(Array(bytes[offset..<(offset + count)]))
-            for index in schedules.indices {
-                try schedules[index].didForward(bytes: count, nowNanoseconds: NIODeadline.now().uptimeNanoseconds)
-            }
-            offset += count
+            let end = offset + count
+            try await emit(Array(bytes[offset..<end]))
+            let now = NIODeadline.now().uptimeNanoseconds
+            try schedule.didForward(bytes: count, nowNanoseconds: now)
+            guard schedule.next(nowNanoseconds: now).reset == nil else { throw HTTPControlError.cancelled }
+            offset = end
         }
     }
 }
 
 struct ReplayResponseControls: Sendable {
     let controls: ReplayControls?
-    let inheritedFaults: [HTTPFault]
+    let inheritedFault: HTTPFault?
     let attemptID: UUID
     let responseSink: any ReplayResponseSink
     let observation: ObservationCaptureSink?
@@ -140,12 +140,12 @@ struct ReplayResponseControls: Sendable {
     private var collected: Data?
     private var maximum = 0
     private var reservation: HTTPControlByteReservation?
-    private var pacer = ReplayFaultPacer([], direction: .response)
+    private var pacer = ReplayFaultPacer()
     private(set) var effectiveStatus: Int?
     private(set) var effectiveBodyBytes = 0
     private(set) var effectiveHeaders: [HTTPHeaderField] = []
 
-    var representationChanged: Bool {
+    private var representationChanged: Bool {
         guard let decision else { return false }
         switch decision.action {
         case .respond, .replaceBody: return true
@@ -163,13 +163,13 @@ struct ReplayResponseControls: Sendable {
 
     init(
         controls: ReplayControls?,
-        inheritedFaults: [HTTPFault],
+        inheritedFault: HTTPFault?,
         attemptID: UUID,
         responseSink: any ReplayResponseSink,
         observation: ObservationCaptureSink? = nil
     ) {
         self.controls = controls
-        self.inheritedFaults = inheritedFaults
+        self.inheritedFault = inheritedFault
         self.attemptID = attemptID
         self.responseSink = responseSink
         self.observation = observation
@@ -196,7 +196,7 @@ struct ReplayResponseControls: Sendable {
             if case let .replaceBody(_, maximum, _, _) = resolved.action {
                 try collect(maximum: maximum, decision: resolved, controls: controls)
             } else {
-                try await apply(resolved, head: head)
+                try await apply(resolved, head: head, requestMethod: message.method)
             }
         }
     }
@@ -234,33 +234,41 @@ struct ReplayResponseControls: Sendable {
         effectiveBodyBytes += bytes.count
     }
 
-    mutating func end() async throws {
-        guard let controls, let originalHead, let collected else {
-            try await pacer.beforeHead()
-            if controls != nil, let originalHead {
-                observation?.receiveEffective(.responseEnd(requestID: originalHead.requestID, truncated: false))
+    mutating func end(trailers: [HTTPHeaderField] = []) async throws {
+        if let controls, let originalHead, let collected {
+            let message = controls.responseMessage(originalHead, body: collected)
+            let resolved: HTTPControlDecision
+            if let decision {
+                try controls.snapshot.validate(decision, for: message)
+                resolved = decision
+            } else {
+                let value = try controls.snapshot.evaluate(message)
+                resolved = try await controls.resolve(value, message: message)
             }
-            return
-        }
-        let message = controls.responseMessage(originalHead, body: collected)
-        let resolved: HTTPControlDecision
-        if let decision {
-            try controls.snapshot.validate(decision, for: message)
-            resolved = decision
+            try await apply(resolved, head: originalHead, requestMethod: message.method)
+            self.collected = nil
+            reservation?.release()
+            reservation = nil
         } else {
-            let value = try controls.snapshot.evaluate(message)
-            resolved = try await controls.resolve(value, message: message)
+            try await pacer.beforeHead()
         }
-        try await apply(resolved, head: originalHead)
-        observation?.receiveEffective(.responseEnd(requestID: originalHead.requestID, truncated: false))
-        self.collected = nil
-        reservation?.release()
-        reservation = nil
+        guard let requestID = originalHead?.requestID else { return }
+        let observer = controls == nil ? nil : observation
+        if !trailers.isEmpty, !representationChanged {
+            try await responseSink.receive(.trailers(attemptID: attemptID, requestID: requestID, headers: trailers))
+            observer?.receiveEffective(.responseTrailers(requestID: requestID, headers: trailers))
+        }
+        observer?.receiveEffective(.responseEnd(requestID: requestID, truncated: false))
     }
 
-    private mutating func apply(_ decision: HTTPControlDecision, head: CapturedResponseHead) async throws {
+    private mutating func apply(
+        _ decision: HTTPControlDecision,
+        head: CapturedResponseHead,
+        requestMethod: String
+    ) async throws {
         self.decision = decision
-        pacer = ReplayFaultPacer(inheritedFaults + decision.faults, direction: .response)
+        let fault = try decision.selectedFault(direction: .response, inheriting: inheritedFault)
+        pacer = ReplayFaultPacer(fault)
         try await pacer.beforeHead()
         var status = head.status
         let replacement: Data?
@@ -275,13 +283,14 @@ struct ReplayResponseControls: Sendable {
         }
         effectiveStatus = status
         effectiveHeaders = decision.headers
-        let effective = CapturedResponseHead(
+        var effective = CapturedResponseHead(
             requestID: head.requestID,
             timestamp: head.timestamp,
             status: status,
             version: head.version,
             headers: decision.headers
-        )
+        ).forRequestMethod(requestMethod)
+        effective.observationScope = head.observationScope
         observation?.receiveEffective(.responseHead(effective))
         try await responseSink.receive(.head(attemptID: attemptID, head: effective))
         if let replacement {

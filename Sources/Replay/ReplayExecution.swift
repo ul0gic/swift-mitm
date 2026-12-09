@@ -37,20 +37,23 @@ struct ReplayExecution: Sendable {
         try await withThrowingTaskGroup(of: Void.self) { uploads in
             uploads.addTask { try await upload(outbound) }
             var reader = ReplayResponseReader(execution: self, timing: timing)
+            var result: ReplayResult?
             for try await part in inbound {
                 try Task.checkCancellation()
                 if case let .head(head) = part, head.status.code >= 200 {
                     uploads.cancelAll()
                 }
-                if let result = try await reader.receive(part) {
-                    uploads.cancelAll()
-                    channel.channel.close(promise: nil)
-                    try await uploads.waitForAll()
-                    try await invocation.responseSink.receive(.end(result))
-                    return result
+                if let completed = try await reader.receive(part) {
+                    result = completed
+                    break
                 }
             }
-            throw ReplayError.incompleteResponse
+            uploads.cancelAll()
+            channel.channel.close(promise: nil)
+            try await uploads.waitForAll()
+            guard let result else { throw ReplayError.incompleteResponse }
+            try await invocation.responseSink.receive(.end(result))
+            return result
         }
     }
 
@@ -88,7 +91,7 @@ struct ReplayExecution: Sendable {
         let requestID = invocation.identity.requestID
         var effectiveStarted = false
         do {
-            var pacer = ReplayFaultPacer(invocation.faults, direction: .request)
+            var pacer = ReplayFaultPacer(invocation.requestFault)
             try await pacer.beforeHead()
             if invocation.controls != nil {
                 captureEffectiveHead()
@@ -103,7 +106,7 @@ struct ReplayExecution: Sendable {
                 observation?.receiveEffective(.requestEnd(requestID: requestID, truncated: false))
             }
         } catch {
-            if Task.isCancelled {
+            if Task.isCancelled, (error as? HTTPControlError) != .cancelled {
                 if effectiveStarted {
                     observation?.receiveEffective(.requestEnd(requestID: requestID, truncated: true))
                 }

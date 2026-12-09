@@ -187,9 +187,3 @@ struct ProxyV2Parser {
         return count
     }
 }
-
-struct ProxyV2ParserBoundary {
-    static let deadline = TimeAmount.seconds(5)
-
-    var parser = ProxyV2Parser()
-}

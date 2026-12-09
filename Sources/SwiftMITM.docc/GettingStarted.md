@@ -6,11 +6,11 @@ Create a certificate authority, choose one ingress for one listener, start the p
 
 The package requires Swift tools 6.4 and targets macOS 26 or later. The project's pull requests build with Xcode 27.1.
 
-Set the package dependency's minimum version to 0.2.4.
+Set the package dependency's minimum version to 0.2.5.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ul0gic/swift-mitm.git", from: "0.2.4")
+    .package(url: "https://github.com/ul0gic/swift-mitm.git", from: "0.2.5")
 ]
 ```
 

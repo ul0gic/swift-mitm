@@ -25,7 +25,8 @@ extension HTTPInspector {
         let continuing = state.current != nil
         cleanupTerminals(&state)
         return ingress.withLock { value in
-            if continuing || !value.items.isEmpty || !value.losses.isEmpty || value.stopping {
+            if continuing || !value.items.isEmpty || !value.losses.isEmpty ||
+                !value.finishedExchanges.isEmpty || value.stopping {
                 return true
             }
             value.running = false
@@ -42,10 +43,10 @@ extension HTTPInspector {
         sequences.withLock { $0 = [:] }
         ingress.withLock { value in
             value.running = false
-            value.active = []
+            value.active = [:]
             value.failed = []
             value.ended = []
-            value.closedSockets = []
+            value.finishedExchanges = []
             if value.baseReservationActive {
                 configuration.budget.release(reservedStorageBytes)
                 value.baseReservationActive = false
@@ -74,7 +75,7 @@ extension HTTPInspector {
                 state.bodyAccepted = false
                 state.wsConsumed = 0
             }
-            if !ingress.withLock({ $0.active.contains(key.id) }) {
+            if ingress.withLock({ $0.active[key.id] == nil }) {
                 sequences.withLock { _ = $0.removeValue(forKey: key.id) }
             }
         }
@@ -107,10 +108,11 @@ extension HTTPInspector {
 
     private func cleanupTerminals(_ state: inout Worker) {
         let terminalIDs = ingress.withLock { value in
-            value.active.filter { id in
+            value.active.keys.filter { id in
                 guard state.current?.key.id != id,
-                      !value.items.contains(where: { $0.key.id == id }) else { return false }
-                if value.closedSockets.contains(id) {
+                      !value.items.contains(where: { $0.key.id == id }),
+                      !value.losses.keys.contains(where: { $0.id == id }) else { return false }
+                if value.finishedExchanges.contains(id) {
                     return true
                 }
                 guard value.ended.contains(self.makeKey(id, .request)),
@@ -126,7 +128,7 @@ extension HTTPInspector {
             }
         }
         for id in terminalIDs where !state.exchanges.contains(where: { $0.key.id == id && $0.value.upgraded }) ||
-            ingress.withLock({ $0.closedSockets.contains(id) }) {
+            ingress.withLock({ $0.finishedExchanges.contains(id) }) {
             for key in state.bodies.keys.filter({ $0.id == id }) {
                 state.bodies.removeValue(forKey: key)?.fail(.incompleteTransport)
             }
