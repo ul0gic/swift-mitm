@@ -36,12 +36,19 @@ extension HTTPInspector {
     private func requestHead(_ head: CapturedRequestHead, key: Key, state: inout Worker) throws {
         let charge = head.path.utf8.count + 512
         guard configuration.budget.reserve(charge) else { throw InspectionBudgetError.capacityExceeded }
-        state.exchanges[exchangeKey(key)] = Exchange(path: head.path, upgraded: false, charge: charge)
-        state.bodies[key] = try makeBody(key, headers: head.headers, path: head.path, status: nil)
+        state.exchanges[exchangeKey(key)] = Exchange(
+            path: head.path,
+            requestMethod: .init(head.method),
+            upgraded: false,
+            charge: charge
+        )
+        state.bodies[key] = try makeBody(key, headers: head.headers, path: head.path, status: nil, inspectContent: true)
     }
 
     private func responseHead(_ head: CapturedResponseHead, key: Key, state: inout Worker) throws {
-        if var exchange = state.exchanges[exchangeKey(key)] {
+        let requestKey = exchangeKey(key)
+        let exchange = state.exchanges[requestKey]
+        if var exchange {
             let extensions = head.headers.filter { $0.name.lowercased() == "sec-websocket-extensions" }.map(\.value)
             let charge = extensions.reduce(0) { $0 + $1.utf8.count }
             guard configuration.budget.reserve(charge) else { throw InspectionBudgetError.capacityExceeded }
@@ -51,13 +58,16 @@ extension HTTPInspector {
                 $0.name.lowercased() == "upgrade" && $0.value.lowercased() == "websocket"
             }
             exchange.upgraded = exchange.upgraded || acceptedWebSocket
-            state.exchanges[exchangeKey(key)] = exchange
+            state.exchanges[requestKey] = exchange
         }
+        let method = head.requestMethod ?? exchange?.requestMethod
+            ?? state.exchanges[makeKey(key.id, .request)]?.requestMethod ?? .other
         state.bodies[key] = try makeBody(
             key,
             headers: head.headers,
-            path: state.exchanges[exchangeKey(key)]?.path ?? "",
-            status: head.status
+            path: exchange?.path ?? "",
+            status: head.status,
+            inspectContent: method.permitsContent(status: head.status)
         )
     }
 
@@ -102,13 +112,15 @@ extension HTTPInspector {
         _ key: Key,
         headers: [HTTPHeaderField],
         path: String,
-        status: Int?
+        status: Int?,
+        inspectContent: Bool
     ) throws -> HTTPInspectionBody {
         try HTTPInspectionBody(
             context: key.context,
             headers: headers,
             path: path,
             status: status,
+            inspectContent: inspectContent,
             configuration: configuration
         ) { [weak self] context, wire, decoded, chain, payload in
             self?.emit(context, wire: wire, decoded: decoded, chain: chain, payload: payload)

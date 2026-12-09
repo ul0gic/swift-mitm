@@ -6,6 +6,39 @@ import SwiftMITM
 import SwiftMITMInspection
 
 final class Stage2InspectionAcceptanceTests: XCTestCase {
+    func testGzipInspectionDistinguishesBodylessResponsesFromTruncation() async throws {
+        let cases = [("HEAD", "200 OK", false), ("GET", "304 Not Modified", false), ("GET", "200 OK", true)]
+        for (method, status, expectsTruncation) in cases {
+            try await stage2WithInspectionWire { peer in
+                let url = "http://127.0.0.1:\(peer.origin.port)/resource"
+                let request = "\(method) \(url) HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                try phase4BoundedWait(peer.client.writeAndFlush(ByteBuffer(string: request)))
+                _ = try peer.origin.received.wait { $0.suffix(4) == [13, 10, 13, 10] }
+                let head = "HTTP/1.1 \(status)\r\nContent-Encoding: gzip\r\n"
+                    + "Content-Length: \(expectsTruncation ? 0 : 32)\r\n\r\n"
+                try peer.origin.write(Array(head.utf8))
+                _ = try peer.raw.wait { release022ResponseEnds($0).count == 1 }
+                let drain = await peer.inspector.drain()
+                XCTAssertTrue(drain.drained)
+                let response = peer.inspected.events.filter {
+                    $0.direction == .response && $0.representation == .original
+                }
+                let first = try XCTUnwrap(response.first)
+                guard case let .head(headers) = first.payload else { return XCTFail("Missing response head") }
+                XCTAssertTrue(headers.contains { $0.name.lowercased() == "content-encoding" && $0.value == "gzip" })
+                if expectsTruncation {
+                    XCTAssertTrue(response.contains {
+                        if case .diagnostic(.malformedCoding(.truncated)) = $0.payload { true } else { false }
+                    })
+                } else {
+                    XCTAssertEqual(response.count, 2, "\(method) \(status)")
+                    let last = try XCTUnwrap(response.last)
+                    guard case .end = last.payload else { return XCTFail("Unexpected terminal event: \(last.payload)") }
+                }
+            }
+        }
+    }
+
     func testSSEEventRangesAcrossReadsAndGzipMembers() async throws {
         let first = Array("data: €\r\n\r".utf8)
         let second = Array("data: second\n\n".utf8)

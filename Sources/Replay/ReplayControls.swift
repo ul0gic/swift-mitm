@@ -196,7 +196,7 @@ struct ReplayResponseControls: Sendable {
             if case let .replaceBody(_, maximum, _, _) = resolved.action {
                 try collect(maximum: maximum, decision: resolved, controls: controls)
             } else {
-                try await apply(resolved, head: head)
+                try await apply(resolved, head: head, requestMethod: message.method)
             }
         }
     }
@@ -251,14 +251,18 @@ struct ReplayResponseControls: Sendable {
             let value = try controls.snapshot.evaluate(message)
             resolved = try await controls.resolve(value, message: message)
         }
-        try await apply(resolved, head: originalHead)
+        try await apply(resolved, head: originalHead, requestMethod: message.method)
         observation?.receiveEffective(.responseEnd(requestID: originalHead.requestID, truncated: false))
         self.collected = nil
         reservation?.release()
         reservation = nil
     }
 
-    private mutating func apply(_ decision: HTTPControlDecision, head: CapturedResponseHead) async throws {
+    private mutating func apply(
+        _ decision: HTTPControlDecision,
+        head: CapturedResponseHead,
+        requestMethod: String
+    ) async throws {
         self.decision = decision
         pacer = ReplayFaultPacer(inheritedFaults + decision.faults, direction: .response)
         try await pacer.beforeHead()
@@ -281,7 +285,7 @@ struct ReplayResponseControls: Sendable {
             status: status,
             version: head.version,
             headers: decision.headers
-        )
+        ).forRequestMethod(requestMethod)
         observation?.receiveEffective(.responseHead(effective))
         try await responseSink.receive(.head(attemptID: attemptID, head: effective))
         if let replacement {

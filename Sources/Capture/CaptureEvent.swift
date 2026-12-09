@@ -93,11 +93,35 @@ public struct CapturedRequestHead: Sendable {
 }
 
 public struct CapturedResponseHead: Sendable {
+    package enum RequestMethod: Sendable {
+        case head
+        case connect
+        case other
+
+        package init(_ method: String) {
+            switch method {
+            case "HEAD": self = .head
+            case "CONNECT": self = .connect
+            default: self = .other
+            }
+        }
+
+        package func permitsContent(status: Int) -> Bool {
+            switch (self, status) {
+            case (.head, _), (.connect, 200..<300), (_, 100..<200), (_, 204), (_, 205), (_, 304):
+                false
+            default:
+                true
+            }
+        }
+    }
+
     public let requestID: UUID
     public let timestamp: Date
     public let status: Int
     public let version: HTTPProtocolVersion
     public let headers: [HTTPHeaderField]
+    package private(set) var requestMethod: RequestMethod?
 
     public init(
         requestID: UUID,
@@ -111,6 +135,12 @@ public struct CapturedResponseHead: Sendable {
         self.status = status
         self.version = version
         self.headers = headers
+    }
+
+    func forRequestMethod(_ method: String) -> Self {
+        var head = self
+        head.requestMethod = RequestMethod(method)
+        return head
     }
 }
 

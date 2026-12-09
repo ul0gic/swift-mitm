@@ -184,7 +184,7 @@ extension ExplicitHTTPProxyHandler {
                 status: Int(head.status.code),
                 version: typedHTTP2 ? .http2 : .http11,
                 headers: Self.fields(head.headers)
-            )))
+            ).forRequestMethod(exchange.head.method.rawValue)))
         }
         context.writeAndFlush(wrapOutboundOut(.head(head)), promise: nil)
     }

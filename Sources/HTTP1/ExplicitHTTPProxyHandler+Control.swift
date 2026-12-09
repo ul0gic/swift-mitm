@@ -279,7 +279,7 @@ extension ExplicitHTTPProxyHandler {
             status: status,
             version: typedHTTP2 ? .http2 : .http11,
             headers: headers
-        )))
+        ).forRequestMethod(exchange.head.method.rawValue)))
         context.write(wrapOutboundOut(.head(response)), promise: nil)
         if !body.isEmpty {
             var buffer = context.channel.allocator.buffer(capacity: body.count)

@@ -61,6 +61,7 @@ public final class HTTPInspector: HTTPObservationSink, WebSocketObservationSink 
 
     struct Exchange {
         var path: String
+        let requestMethod: CapturedResponseHead.RequestMethod
         var extensions: [String] = []
         var upgraded: Bool
         var charge: Int
