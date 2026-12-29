@@ -28,7 +28,7 @@ final class Release022ClientCompatibilityTests: XCTestCase {
             try clear.start()
             try secure.start()
             let port = try await proxy.start(port: 0)
-            try assertCurlRequests(
+            try await assertCurlRequests(
                 port: port,
                 urls: ["http://localhost:\(clear.localPort)/", "https://localhost:\(secure.localPort)/"],
                 certificate: certificate
@@ -163,8 +163,9 @@ final class Release022ClientCompatibilityTests: XCTestCase {
             )
     }
 
-    private func assertCurlRequests(port: Int, urls: [String], certificate: URL) throws {
-        let version = try curl(["--version"])
+    private func assertCurlRequests(port: Int, urls: [String], certificate: URL) async throws {
+        let directory = certificate.deletingLastPathComponent()
+        let version = try await curl(["--version"], in: directory)
         FileHandle.standardError
             .write(
                 Data(
@@ -173,12 +174,10 @@ final class Release022ClientCompatibilityTests: XCTestCase {
                 )
             )
         for url in urls {
-            let result = try curl([
+            let result = try await curl([
                 "--silent",
                 "--show-error",
                 "--fail",
-                "--max-time",
-                "10",
                 "--noproxy",
                 "",
                 "--proxy",
@@ -186,7 +185,7 @@ final class Release022ClientCompatibilityTests: XCTestCase {
                 "--cacert",
                 certificate.path,
                 url
-            ])
+            ], in: directory)
             XCTAssertEqual(result.status, 0, result.error)
             XCTAssertEqual(result.output, String(repeating: "A", count: 32))
         }
@@ -198,20 +197,49 @@ final class Release022ClientCompatibilityTests: XCTestCase {
         let error: String
     }
 
-    private func curl(_ arguments: [String]) throws -> CurlResult {
+    private enum CurlTimeout: Error {
+        case execution
+        case termination
+    }
+
+    private func curl(_ arguments: [String], in directory: URL) async throws -> CurlResult {
+        let transferSeconds = 10
+        let graceSeconds = 3
+        let output = directory.appendingPathComponent("curl.stdout")
+        let diagnostics = directory.appendingPathComponent("curl.stderr")
+        try Data().write(to: output)
+        try Data().write(to: diagnostics)
         let process = Process()
-        let output = Pipe()
-        let error = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        process.arguments = arguments
-        process.standardOutput = output
-        process.standardError = error
+        process.arguments = ["--disable", "--max-time", String(transferSeconds)] + arguments
+        process.standardOutput = try FileHandle(forWritingTo: output)
+        process.standardError = try FileHandle(forWritingTo: diagnostics)
+        let exit = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exit.signal() }
         try process.run()
-        process.waitUntilExit()
+        let status: Int32 = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async {
+                if exit.wait(timeout: .now() + .seconds(transferSeconds + graceSeconds)) == .success {
+                    continuation.resume(returning: process.terminationStatus)
+                    return
+                }
+                process.terminate()
+                let stopped = exit.wait(timeout: .now() + .seconds(graceSeconds))
+                continuation.resume(throwing: stopped == .success ? CurlTimeout.execution : CurlTimeout.termination)
+            }
+        }
         return CurlResult(
-            status: process.terminationStatus,
-            output: try XCTUnwrap(String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)),
-            error: try XCTUnwrap(String(data: error.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8))
+            status: status,
+            output: try curlText(output),
+            error: try curlText(diagnostics)
         )
+    }
+
+    private func curlText(_ file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        let limit = 8192
+        let bytes = try handle.read(upToCount: limit + 1) ?? Data()
+        guard bytes.count <= limit else { throw Phase2FixtureError.exceededByteLimit }
+        return try XCTUnwrap(String(data: bytes, encoding: .utf8))
     }
 }

@@ -1,4 +1,5 @@
 import Dispatch
+import NIOCore
 import SwiftMITM
 
 extension HTTPInspector {
@@ -83,8 +84,7 @@ extension HTTPInspector {
 
     private func takeInput() -> Item? {
         ingress.withLock { value in
-            guard !value.items.isEmpty else { return nil }
-            let item = value.items.removeFirst()
+            guard let item = value.items.popFirst() else { return nil }
             value.queuedBytes -= item.charge
             return item
         }
@@ -109,14 +109,13 @@ extension HTTPInspector {
     private func cleanupTerminals(_ state: inout Worker) {
         let terminalIDs = ingress.withLock { value in
             value.active.keys.filter { id in
+                let finished = value.finishedExchanges.contains(id)
                 guard state.current?.key.id != id,
+                      finished || (value.ended.contains(self.makeKey(id, .request)) &&
+                          value.ended.contains(self.makeKey(id, .response))),
                       !value.items.contains(where: { $0.key.id == id }),
                       !value.losses.keys.contains(where: { $0.id == id }) else { return false }
-                if value.finishedExchanges.contains(id) {
-                    return true
-                }
-                guard value.ended.contains(self.makeKey(id, .request)),
-                      value.ended.contains(self.makeKey(id, .response)) else { return false }
+                if finished { return true }
                 return state.exchanges.keys.filter { $0.id == id }.allSatisfy { key in
                     let response = Key(HTTPBodyObservation(
                         requestID: id,

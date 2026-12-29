@@ -90,9 +90,11 @@ extension ExplicitHTTPProxyHandler {
     func originHead(_ exchange: Exchange, target: HTTPForwardTarget) -> HTTPRequestHead {
         var head = exchange.effectiveHead
         head.uri = target.requestTarget
-        head.headers = Self.hopHeaders(head.headers, upgrading: Self.isWebSocket(head.headers))
-        if exchange.upstreamHTTP2,
-           !HTTP1MessageParser.tokens(Self.fields(exchange.effectiveHead.headers), named: "connection").contains("te") {
+        let fields = Self.fields(head.headers)
+        let connectionTokens = HTTP1MessageParser.tokens(fields, named: "connection")
+        let upgrading = HTTP1MessageParser.isWebSocketUpgrade(fields, connectionTokens: connectionTokens)
+        head.headers = Self.hopHeaders(head.headers, upgrading: upgrading, connectionTokens: connectionTokens)
+        if exchange.upstreamHTTP2, !connectionTokens.contains("te") {
             // RFC 9113 §8.2.2 permits TE: trailers; gRPC requires that capability on its HTTP/2 hop.
             for value in exchange.effectiveHead.headers["te"]
                 where value.lowercased().trimmingCharacters(in: .whitespaces) == "trailers" {

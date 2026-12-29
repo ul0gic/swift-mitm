@@ -4,6 +4,40 @@ import XCTest
 import SwiftMITM
 
 final class Release022PublicHTTP1Tests: XCTestCase {
+    func testTransparentStreamLimitRefusesAnotherClientAndPreservesActiveResponse() async throws {
+        let admission = ResourceAdmissionController(configuration: try ResourceAdmissionConfiguration(maximumStreams: 1))
+        try await release022WithWire(transparent: true, admission: admission) { origin, client, received, sink in
+            let request = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
+            try phase4BoundedWait(client.writeAndFlush(ByteBuffer(string: request)))
+            XCTAssertEqual(try origin.received.waitForBytes(request.utf8.count), Array(request.utf8))
+            XCTAssertEqual(admission.usage.streams, 1)
+
+            let refused = Release022WireObservation()
+            let other = try release022WireClient(
+                group: client.eventLoop,
+                port: XCTUnwrap(client.remoteAddress?.port),
+                observation: refused
+            )
+            defer { other.close(promise: nil) }
+            try release022SendProxyV2(on: other, originPort: origin.port, ipv6: false)
+            try phase4BoundedWait(other.writeAndFlush(ByteBuffer(string: request)))
+            try refused.waitForClose()
+            try sink.wait { events in
+                events.contains {
+                    if case let .connectionFailure(failure) = $0 { return failure.code == .resourceLimit }
+                    return false
+                }
+            }
+            XCTAssertEqual(release022Requests(sink.events).count, 1)
+            XCTAssertEqual(admission.usage.streams, 1)
+
+            let response = Array("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".utf8)
+            try origin.write(response)
+            XCTAssertEqual(try received.waitForBytes(response.count), response)
+            XCTAssertEqual(admission.usage.streams, 0)
+        }
+    }
+
     func testSSEReachesClientAndCaptureBeforeNextReleaseAndEOF() async throws {
         try await release022WithWire(captureLimit: 8) { origin, client, received, sink in
             let request = "GET http://127.0.0.1:\(origin.port)/events HTTP/1.1\r\nHost: localhost\r\n\r\n"

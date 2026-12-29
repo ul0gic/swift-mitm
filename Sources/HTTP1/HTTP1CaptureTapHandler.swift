@@ -109,8 +109,6 @@ final class HTTP1CaptureTapHandler: ChannelInboundHandler {
             emitRequestHead(method: method, path: path, headers: headers)
         case let .responseHead(status, headers):
             emitResponseHead(status: status, headers: headers)
-        case .bodyChunk:
-            break
         case let .trailers(headers):
             guard let id = currentID else { return }
             sink.receive(

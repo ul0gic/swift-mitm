@@ -1,4 +1,5 @@
 import Dispatch
+import NIOCore
 import SwiftMITM
 
 extension HTTPInspector {
@@ -139,11 +140,18 @@ extension HTTPInspector {
         state.observationLossDetected = true
         state.failed.insert(key)
         state.losses[key] = .capacityExceeded
-        let dropped = state.items.filter { $0.key == key }
-        state.items.removeAll { $0.key == key }
-        for item in dropped {
-            state.queuedBytes -= item.charge
-            configuration.budget.release(item.charge)
+        var droppedBytes = 0
+        for _ in 0..<state.items.count {
+            let item = state.items.removeFirst()
+            if item.key == key {
+                droppedBytes += item.charge
+            } else {
+                state.items.append(item)
+            }
+        }
+        if droppedBytes > 0 {
+            state.queuedBytes -= droppedBytes
+            configuration.budget.release(droppedBytes)
         }
     }
 }

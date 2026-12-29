@@ -30,24 +30,12 @@ final class Stage2InspectionEvents: InspectionEventSink {
 
 struct Stage2WireContext {
     let proxy: ProxyServer
-    let group: EventLoopGroup
     let origin: Release022WireOrigin
     let client: Channel
     let received: Release022WireObservation
     let raw: Release022Events
     let inspected: Stage2InspectionEvents
     let inspector: HTTPInspector
-
-    func close() async throws {
-        if client.isActive {
-            try await client.close().get()
-        }
-        try await proxy.stop()
-        origin.stop()
-        let shutdown = await inspector.shutdown()
-        XCTAssertTrue(shutdown.drained)
-        try await group.shutdownGracefully()
-    }
 }
 
 func stage2WithInspectionWire(
@@ -80,6 +68,7 @@ func stage2WithInspectionWire(
         http1ReusePolicy: reusePolicy
     )
     var client: Channel?
+    var workloadError: Error?
     do {
         try origin.start()
         let port = try await proxy.start(port: 0)
@@ -88,7 +77,6 @@ func stage2WithInspectionWire(
         client = channel
         let context = Stage2WireContext(
             proxy: proxy,
-            group: group,
             origin: origin,
             client: channel,
             received: received,
@@ -97,17 +85,16 @@ func stage2WithInspectionWire(
             inspector: inspector
         )
         try await body(context)
-        try await context.close()
     } catch {
-        await stage2CleanupInspectionWire(
-            client: client,
-            proxy: proxy,
-            origin: origin,
-            inspector: inspector,
-            group: group
-        )
-        throw error
+        workloadError = error
     }
+    await release022CloseWireClient(client)
+    do { try await proxy.stop() } catch { XCTFail("Proxy cleanup failed: \(error)") }
+    origin.stop()
+    let shutdown = await inspector.shutdown()
+    XCTAssertTrue(shutdown.drained)
+    do { try await group.shutdownGracefully() } catch { XCTFail("Event loop cleanup failed: \(error)") }
+    if let workloadError { throw workloadError }
 }
 
 func stage2WriteChunk(_ bytes: [UInt8], origin: Release022WireOrigin) throws {
@@ -122,23 +109,4 @@ func stage2ResponseCount(_ events: [CaptureEvent]) -> Int {
             count
         }
     }
-}
-
-private func stage2CleanupInspectionWire(
-    client: Channel?,
-    proxy: ProxyServer,
-    origin: Release022WireOrigin,
-    inspector: HTTPInspector,
-    group: MultiThreadedEventLoopGroup
-) async {
-    do {
-        if let client, client.isActive {
-            try await client.close().get()
-        }
-        try await proxy.stop()
-    } catch { XCTFail("Proxy cleanup failed: \(error)") }
-    origin.stop()
-    let shutdown = await inspector.shutdown()
-    XCTAssertTrue(shutdown.drained)
-    do { try await group.shutdownGracefully() } catch { XCTFail("Event loop cleanup failed: \(error)") }
 }

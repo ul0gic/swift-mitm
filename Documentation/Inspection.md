@@ -31,7 +31,7 @@ For SSE events, `decodedRange` ends just after the CR or LF that dispatches the 
 
 ## Exercise the semantic paths
 
-Use controlled clients and origins that you operate. Configure each client for the explicit proxy and make it trust `ca-cert.pem`:
+The [local lab](LocalLab.md) includes an SSE origin and [optional gRPC and WebSocket peers](LabMessages.md). For your own clients and origins, configure each client for the explicit proxy and make it trust `ca-cert.pem`.
 
 | Workflow | Controlled peer | What the console prints |
 |---|---|---|

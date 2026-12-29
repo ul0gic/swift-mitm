@@ -198,16 +198,12 @@ extension Release022PublicHTTP2StreamingTests {
             let future = try XCTUnwrap(tls.multiplexer)
             let multiplexer = try XCTUnwrap(try phase4BoundedWait(future))
             try body(origin, multiplexer, sink)
-            if channel.isActive {
-                try await channel.close().get()
-            }
+            await release022CloseWireClient(channel)
             try await proxy.stop()
             origin.stop()
             try await group.shutdownGracefully()
         } catch {
-            if let client, client.isActive {
-                try? await client.close().get()
-            }
+            await release022CloseWireClient(client)
             try? await proxy.stop()
             origin.stop()
             try? await group.shutdownGracefully()

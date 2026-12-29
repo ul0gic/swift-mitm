@@ -30,13 +30,13 @@ extension ProxyServer {
         upstream: ResolvedUpstreamConnection,
         pendingReads: NIOLoopBound<PendingTLSReads>,
         tlsRuntime: ProxyTLSRuntime,
-        failureHandler: NIOLoopBound<TransparentConnectionFailureHandler>? = nil
+        failureHandler: NIOLoopBound<TransparentConnectionFailureHandler>
     ) -> EventLoopFuture<Void> {
         if controlRuntime == nil {
             upstream.connection.channel.closeFuture.whenComplete { _ in channel.close(promise: nil) }
         }
         channel.closeFuture.whenComplete { _ in upstream.connection.channel.close(promise: nil) }
-        failureHandler?.value.updateStage(.downstreamTLS)
+        failureHandler.value.updateStage(.downstreamTLS)
         return tlsRuntime
             .makeServerContext(
                 defaultHost: upstream.target.unresolved.leafIdentity,
@@ -47,14 +47,10 @@ extension ProxyServer {
                 guard channel.isActive else { throw ChannelError.ioOnClosedChannel }
                 let sync = channel.pipeline.syncOperations
                 try sync.addHandler(NIOSSLServerHandler(context: context), position: .first)
-                if let failureHandler {
-                    try sync.addHandler(
-                        makeALPNHandler(upstream: upstream, failureHandler: failureHandler),
-                        position: .before(failureHandler.value)
-                    )
-                } else {
-                    try sync.addHandler(makeALPNHandler(upstream: upstream))
-                }
+                try sync.addHandler(
+                    makeALPNHandler(upstream: upstream, failureHandler: failureHandler),
+                    position: .before(failureHandler.value)
+                )
                 pendingReads.value.replay(on: channel.pipeline)
                 _ = sync.removeHandler(pendingReads.value)
             }
@@ -62,10 +58,10 @@ extension ProxyServer {
 
     func makeALPNHandler(
         upstream: ResolvedUpstreamConnection,
-        failureHandler: NIOLoopBound<TransparentConnectionFailureHandler>? = nil
+        failureHandler: NIOLoopBound<TransparentConnectionFailureHandler>
     ) -> ApplicationProtocolNegotiationHandler {
         ApplicationProtocolNegotiationHandler { [self] result, channel in
-            failureHandler?.value.updateStage(.negotiation)
+            failureHandler.value.updateStage(.negotiation)
             let downstreamProtocol: ALPNProtocol
             switch result {
             case let .negotiated(proto):
@@ -88,12 +84,10 @@ extension ProxyServer {
                 inbound: channel,
                 upstream: upstream,
                 protocol: downstreamProtocol,
-                connectionID: failureHandler?.value.id ?? UUID()
+                failureHandler: failureHandler.value
             )
-            guard let failureHandler else { return bridged }
             return bridged.flatMap { [self] in
-                failureHandler.value.complete()
-                return removeTransparentFailureHandler(failureHandler, from: channel)
+                removeTransparentFailureHandler(failureHandler, from: channel)
             }
         }
     }
@@ -102,7 +96,7 @@ extension ProxyServer {
         inbound: Channel,
         upstream: ResolvedUpstreamConnection,
         protocol negotiatedProtocol: ALPNProtocol,
-        connectionID: UUID
+        failureHandler: TransparentConnectionFailureHandler
     ) -> EventLoopFuture<Void> {
         let authority = upstream.target.unresolved.logicalAuthority
         let target = upstream.target.capturedTarget
@@ -116,11 +110,13 @@ extension ProxyServer {
             )
         }
         if let controlRuntime, !controlRuntime.configurationSnapshot.rules.isEmpty {
+            failureHandler.handoffFuture(on: inbound.eventLoop).whenSuccess { _ in
+                upstream.connection.channel.close(promise: nil)
+            }
             return bridgeControlledHTTP1(
                 inbound: inbound,
-                upstream: upstream.connection,
                 target: upstream.target.unresolved,
-                connectionID: connectionID
+                connectionID: failureHandler.id
             )
         }
         return bridgeHTTP1(
@@ -129,7 +125,7 @@ extension ProxyServer {
             authority: authority,
             scheme: "https",
             target: target,
-            connectionID: connectionID
+            connectionID: failureHandler.id
         )
     }
 
@@ -297,7 +293,6 @@ extension ProxyServer {
 
     private func bridgeControlledHTTP1(
         inbound: Channel,
-        upstream: NegotiatedUpstreamConnection,
         target: ConnectionTarget,
         connectionID: UUID
     ) -> EventLoopFuture<Void> {
@@ -327,7 +322,6 @@ extension ProxyServer {
                 onCONNECT: { channel, _ in channel.close(promise: nil) },
                 options: options
             ))
-            upstream.channel.close(promise: nil)
         }
     }
 

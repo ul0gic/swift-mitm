@@ -23,6 +23,7 @@ let package = Package(
                 "SwiftMITM",
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "SwiftProtobuf", package: "swift-protobuf"),
+                .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio")
             ],
             path: "Inspection/Sources/SwiftMITMInspection"

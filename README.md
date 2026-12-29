@@ -48,7 +48,7 @@ For a runnable HTTPS/SSE observer, paused header edit, replay, and redacted HAR 
 
 ## Embed it
 
-Link `SwiftMITM` for transport, capture, controls, replay, and export. Add `SwiftMITMInspection` for semantic inspection. The [example manifest](Examples/InterceptionLab/Package.swift) shows both products.
+[Add SwiftMITM with SwiftPM](Sources/SwiftMITM.docc/GettingStarted.md#add-the-package). Link `SwiftMITM` for transport, capture, controls, replay, and export. Add `SwiftMITMInspection` for semantic inspection. The [example manifest](Examples/InterceptionLab/Package.swift) shows both products.
 
 Create a `CertificateAuthority`, supply a `CaptureEventSink`, configure `ProxyServer`, and consume events until shutdown. Capture callbacks are synchronous and can arrive concurrently; use a bounded handoff for slow consumers.
 
@@ -59,6 +59,8 @@ Create a `CertificateAuthority`, supply a `CaptureEventSink`, configure `ProxySe
 Loopback binding, upstream certificate verification, and restricted internal destinations are defaults. Your host application controls authorization, CA-key persistence, client trust, and retained traffic. See the [security model](Sources/SwiftMITM.docc/SecurityModel.md).
 
 HTTP/3, QUIC, `h2c` upgrade, and ECH decryption are unsupported. HTTP controls do not edit CONNECT or upgrade handshakes. Certificate pinning can prevent interception; explicit pass-through preserves encrypted connectivity without decrypted capture.
+
+In 0.2.5, trusted PROXY v2 ingress can disconnect intercepted TLS clients during HTTP/1.1 handoff when HTTP control rules are enabled. Cleartext HTTP/1.1 requests on that ingress also bypass the shared stream limit. Use an explicit proxy listener for those sessions on 0.2.5.
 
 ## License
 

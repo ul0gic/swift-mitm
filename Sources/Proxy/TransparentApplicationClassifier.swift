@@ -16,12 +16,6 @@ enum TransparentApplicationReadMode: Sendable {
     case manual
 }
 
-struct TransparentApplicationClassificationWork: Equatable, Sendable {
-    let inspectedByteCount: Int
-    let httpPrefixByteCount: Int
-    let tls: ClientHelloInspectionWork
-}
-
 private enum HTTP1PrefixStatus {
     case pending
     case recognized
@@ -40,12 +34,10 @@ private struct IncrementalHTTP1PrefixInspector {
     private static let http11 = Array("HTTP/1.1\r\n".utf8)
 
     private var phase = Phase.method(hasBytes: false)
-    private(set) var processedByteCount = 0
 
     mutating func append<Bytes: Collection>(_ bytes: Bytes) -> HTTP1PrefixStatus
         where Bytes.Element == UInt8 {
         for byte in bytes {
-            processedByteCount += 1
             if let status = consume(byte) {
                 return status
             }
@@ -148,14 +140,6 @@ final class TransparentApplicationClassifier: ChannelInboundHandler, RemovableCh
     private var deadlineTask: Scheduled<Void>?
     private var pendingStageObserved = false
     private var state = State.classifying
-
-    var classificationWork: TransparentApplicationClassificationWork {
-        TransparentApplicationClassificationWork(
-            inspectedByteCount: inspectedByteCount,
-            httpPrefixByteCount: http1Inspector.processedByteCount,
-            tls: tlsInspector.work
-        )
-    }
 
     init(
         configuration: TrustedProxyV2Ingress,

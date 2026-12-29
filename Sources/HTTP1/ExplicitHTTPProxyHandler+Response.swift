@@ -66,15 +66,19 @@ extension ExplicitHTTPProxyHandler {
             upstream = nil
             origin?.close(promise: nil)
         }
-        let end = HTTPServerResponsePart.end(trailers.map {
+        let forwarded = trailers.map {
             Self.hopHeaders($0, upgrading: false, appendVia: false, excluding: exchange.responseConnectionTokens)
-        })
+        }
+        writeResponseEnd(forwarded, exchange: exchange, context: context)
+    }
+
+    func writeResponseEnd(_ trailers: HTTPHeaders?, exchange: Exchange, context: ChannelHandlerContext) {
         let complete = {
             if exchange.controlSnapshot != nil {
-                if case let .end(fields) = end, let fields, !fields.isEmpty {
+                if let trailers, !trailers.isEmpty {
                     (self.sink as? ObservationCaptureSink)?.receiveEffective(.responseTrailers(
                         requestID: exchange.id,
-                        headers: Self.fields(fields)
+                        headers: Self.fields(trailers)
                     ))
                 }
                 (self.sink as? ObservationCaptureSink)?.receiveEffective(.responseEnd(
@@ -82,14 +86,12 @@ extension ExplicitHTTPProxyHandler {
                     truncated: false
                 ))
             }
-            context.writeAndFlush(self.wrapOutboundOut(end)).assumeIsolated().whenComplete { result in
+            context.writeAndFlush(self.wrapOutboundOut(.end(trailers))).assumeIsolated().whenComplete { result in
                 switch result {
+                case .success where exchange.upgrading:
+                    self.upgradeWebSocket(exchange)
                 case .success:
-                    if exchange.upgrading {
-                        self.upgradeWebSocket(exchange)
-                    } else {
-                        self.finish(exchange)
-                    }
+                    self.finish(exchange)
                 case .failure:
                     self.abort(message: "HTTP/1 response write failed")
                 }

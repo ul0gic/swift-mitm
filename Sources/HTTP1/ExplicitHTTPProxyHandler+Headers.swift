@@ -44,10 +44,11 @@ extension ExplicitHTTPProxyHandler {
     static func hopHeaders(
         _ original: HTTPHeaders,
         upgrading: Bool,
+        connectionTokens: Set<String>? = nil,
         appendVia: Bool = true,
         excluding excluded: Set<String> = []
     ) -> HTTPHeaders {
-        let nominated = HTTP1MessageParser.tokens(fields(original), named: "connection")
+        let nominated = connectionTokens ?? HTTP1MessageParser.tokens(fields(original), named: "connection")
         let removed: Set = [
             "connection",
             "proxy-connection",
@@ -59,11 +60,11 @@ extension ExplicitHTTPProxyHandler {
             "transfer-encoding",
             "upgrade"
         ]
-        var headers = HTTPHeaders(original.filter {
-            !removed.contains($0.name.lowercased()) && !nominated.contains($0.name.lowercased())
-                && !excluded.contains($0.name.lowercased())
-        }
-        .map { ($0.name, $0.value) })
+        var headers = HTTPHeaders(original.compactMap { field in
+            let name = field.name.lowercased()
+            guard !removed.contains(name), !nominated.contains(name), !excluded.contains(name) else { return nil }
+            return (field.name, field.value)
+        })
         if appendVia {
             headers.add(name: "via", value: "1.1 SwiftMITM")
         }

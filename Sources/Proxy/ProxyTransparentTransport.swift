@@ -193,7 +193,11 @@ extension ProxyServer {
         failureHandler: NIOLoopBound<TransparentConnectionFailureHandler>,
         tlsRuntime: ProxyTLSRuntime
     ) -> EventLoopFuture<Void> {
-        upstream.connection.channel.closeFuture.whenComplete { _ in channel.close(promise: nil) }
+        if upstream.connection.applicationProtocol == .http11, controlRuntime != nil {
+            upstream.connection.channel.closeFuture.whenComplete { _ in failureHandler.value.closeDuringSetup() }
+        } else {
+            upstream.connection.channel.closeFuture.whenComplete { _ in channel.close(promise: nil) }
+        }
         channel.closeFuture.whenComplete { _ in upstream.connection.channel.close(promise: nil) }
         return tlsRuntime
             .makeServerContext(
@@ -233,7 +237,7 @@ extension ProxyServer {
     ) -> EventLoopFuture<Void> {
         let sink = sink
         let captureBodyLimit = captureBodyLimit
-        let correlator = HTTP1ExchangeCorrelator(policy: correlationPolicy)
+        let correlator = HTTP1ExchangeCorrelator(policy: correlationPolicy, admission: admission)
         let webSocketSession = WebSocketCaptureSession()
         let pair = NIOLoopBound(GlueHandler.matchedPair(), eventLoop: inbound.eventLoop)
         let target = upstream.target.capturedTarget

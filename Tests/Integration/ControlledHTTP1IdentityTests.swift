@@ -7,6 +7,15 @@ import SwiftMITM
 
 final class ControlledHTTP1IdentityTests: XCTestCase {
     func testIPTunnelPreservesSNIAndAuthenticatesRemappedOrigin() async throws {
+        try await checkControlledRoutes(ingress: .explicitConnect)
+    }
+
+    func testTransparentTLSKeepsClientConnectedAcrossOriginalAndRemappedRequests() async throws {
+        let trusted = try XCTUnwrap(TrustedProxyV2Ingress(trustedPeers: .loopback))
+        try await checkControlledRoutes(ingress: .trustedProxyV2(trusted))
+    }
+
+    private func checkControlledRoutes(ingress: ProxyIngress) async throws {
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
         let name = "virtual.example"
         let origin = try TLSOriginServer(group: group, bodySize: 7, applicationProtocols: ["http/1.1"], hostname: name)
@@ -23,6 +32,7 @@ final class ControlledHTTP1IdentityTests: XCTestCase {
             group: group,
             upstreamPolicy: .init(additionalTrustRootsPEM: [origin.caCertificatePEM, remapped.caCertificatePEM]),
             egressPolicy: .init(allowInternal: true),
+            ingress: ingress,
             controlRuntime: runtime
         )
         do {
@@ -39,12 +49,20 @@ final class ControlledHTTP1IdentityTests: XCTestCase {
             try await runtime.replaceConfiguration(HTTPControlConfiguration(rules: rules, limits: HTTPControlLimits()))
             let proxyPort = try await proxy.start(port: 0)
             let client = ProxyTestClient(group: group)
-            let tunnel = try client.openTunnel(
-                proxyPort: proxyPort,
-                originHost: "127.0.0.1",
-                originPort: origin.localPort
-            )
+            let tunnel: Channel
+            if case .trustedProxyV2 = ingress {
+                tunnel = try phase4BoundedWait(ClientBootstrap(group: group).connect(host: "127.0.0.1", port: proxyPort))
+            } else {
+                tunnel = try client.openTunnel(
+                    proxyPort: proxyPort,
+                    originHost: "127.0.0.1",
+                    originPort: origin.localPort
+                )
+            }
             defer { tunnel.close(promise: nil) }
+            if case .trustedProxyV2 = ingress {
+                try release022SendProxyV2(on: tunnel, originPort: origin.localPort, ipv6: false)
+            }
             let tls = try client.installTLS(
                 on: tunnel,
                 serverHostname: name,
