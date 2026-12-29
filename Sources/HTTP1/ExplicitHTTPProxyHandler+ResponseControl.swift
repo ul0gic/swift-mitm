@@ -224,34 +224,11 @@ extension ExplicitHTTPProxyHandler {
         }
         exchange.responseControlBody.removeAll(keepingCapacity: false)
         if exchange.responseControlEnded {
-            finishControlledResponse(trailers, exchange: exchange, context: context)
+            writeResponseEnd(trailers, exchange: exchange, context: context)
         } else if replacement != nil {
             controlFailed(exchange, error: HTTPControlError.unsupportedEdit)
         } else {
             readOriginIfNeeded()
-        }
-    }
-
-    func finishControlledResponse(_ trailers: HTTPHeaders?, exchange: Exchange, context: ChannelHandlerContext) {
-        let complete = {
-            if let trailers, !trailers.isEmpty {
-                (self.sink as? ObservationCaptureSink)?.receiveEffective(.responseTrailers(
-                    requestID: exchange.id,
-                    headers: Self.fields(trailers)
-                ))
-            }
-            (self.sink as? ObservationCaptureSink)?.receiveEffective(.responseEnd(
-                requestID: exchange.id,
-                truncated: false
-            ))
-            context.writeAndFlush(self.wrapOutboundOut(.end(trailers)))
-                .assumeIsolated()
-                .whenComplete { _ in self.finish(exchange) }
-        }
-        if let writer = exchange.responseFaultWriter {
-            writer.finish(complete)
-        } else {
-            complete()
         }
     }
 

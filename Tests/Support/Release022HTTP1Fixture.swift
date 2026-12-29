@@ -10,6 +10,7 @@ func release022WithWire(
     captureLimit: Int = 65_536,
     ipv6: Bool = false,
     egressPolicy: EgressPolicy = .init(allowInternal: true),
+    admission: ResourceAdmissionController? = nil,
     body: (Release022WireOrigin, Channel, Release022WireObservation, Release022Events) throws -> Void
 ) async throws {
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
@@ -23,7 +24,8 @@ func release022WithWire(
         group: group,
         egressPolicy: egressPolicy,
         ingress: ingress,
-        captureBodyLimit: captureLimit
+        captureBodyLimit: captureLimit,
+        admission: admission
     )
     var client: Channel?
     do {
@@ -36,17 +38,13 @@ func release022WithWire(
             try release022SendProxyV2(on: connection, originPort: origin.port, ipv6: ipv6)
         }
         try body(origin, connection, received, sink)
-        if connection.isActive {
-            try await connection.close().get()
-        }
+        await release022CloseWireClient(connection)
         try await proxy.stop()
         origin.stop()
         try await group.shutdownGracefully()
     } catch {
         release022ReportWireFailure(error, origin: origin, sink: sink)
-        if let client {
-            try? await client.close().get()
-        }
+        await release022CloseWireClient(client)
         try? await proxy.stop()
         origin.stop()
         try? await group.shutdownGracefully()
@@ -69,7 +67,7 @@ private func release022ReportWireFailure(_ error: Error, origin: Release022WireO
         + "requests=\(release022Requests(sink.events).count); failures=\(Array(failures.prefix(4)))")
 }
 
-private func release022SendProxyV2(on connection: Channel, originPort: Int, ipv6: Bool) throws {
+func release022SendProxyV2(on connection: Channel, originPort: Int, ipv6: Bool) throws {
     let header: Phase4ProxyV2Header
     if ipv6 {
         let loopback = [UInt8](repeating: 0, count: 15) + [1]

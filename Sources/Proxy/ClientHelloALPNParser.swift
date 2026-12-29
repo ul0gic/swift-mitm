@@ -23,10 +23,6 @@ enum ClientHelloALPNParser {
     private static let alpnExtension = 16
     private static let encryptedClientHelloExtension = 0xFE0D
 
-    static func parse(_ bytes: [UInt8]) throws -> ClientALPNOffer? {
-        try inspect(bytes)?.compatibilityALPNOffer
-    }
-
     static func inspect(_ bytes: [UInt8]) throws -> ClientHelloMetadata? {
         guard bytes.count <= maximumClientHelloBytes else {
             throw ProxyALPNError.malformedClientHello

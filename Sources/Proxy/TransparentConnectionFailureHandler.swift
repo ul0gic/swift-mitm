@@ -70,6 +70,11 @@ final class TransparentConnectionFailureHandler: ChannelInboundHandler, Removabl
         handoffPromise?.succeed(())
     }
 
+    func closeDuringSetup() {
+        guard !terminal else { return }
+        context?.channel.close(promise: nil)
+    }
+
     func updateTarget(_ target: CapturedTarget) {
         self.target = target
     }

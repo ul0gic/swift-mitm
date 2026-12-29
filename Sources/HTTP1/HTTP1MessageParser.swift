@@ -13,7 +13,6 @@ struct HTTP1RequestMetadata {
 enum HTTP1ParserOutput: Equatable, Sendable {
     case requestHead(method: String, path: String, headers: [HTTPHeaderField])
     case responseHead(status: Int, headers: [HTTPHeaderField])
-    case bodyChunk(byteCount: Int)
     case trailers([HTTPHeaderField])
     case messageComplete
     case upgradeRequested
@@ -52,9 +51,8 @@ final class HTTP1MessageParser {
     func feed<Bytes: RandomAccessCollection>(
         _ bytes: Bytes,
         requestProvider: () -> HTTP1RequestMetadata?,
-        consumeMethod: () -> Void = {},
         emit: (HTTP1ParserOutput) -> Void,
-        bodyBytes: (Bytes.SubSequence) -> Void = { _ in },
+        bodyBytes: (Bytes.SubSequence) -> Void,
         tunnelBytes: (Bytes.SubSequence) -> Void = { _ in }
     ) where Bytes.Element == UInt8, Bytes.Index == Int {
         var index = bytes.startIndex
@@ -72,7 +70,6 @@ final class HTTP1MessageParser {
                     from: index,
                     end: end,
                     requestProvider: requestProvider,
-                    consumeMethod: consumeMethod,
                     emit: emit
                 )
             case let .bodyLength(remaining):
@@ -85,7 +82,6 @@ final class HTTP1MessageParser {
                     bodyBytes: bodyBytes
                 )
             case .bodyUntilClose:
-                emit(.bodyChunk(byteCount: end - index))
                 bodyBytes(bytes[index..<end])
                 index = end
             case .bodyChunkSize:
@@ -96,7 +92,6 @@ final class HTTP1MessageParser {
                     from: index,
                     end: end,
                     remaining: remaining,
-                    emit: emit,
                     bodyBytes: bodyBytes
                 )
             case let .bodyChunkDataTerminator(matched):
@@ -127,7 +122,6 @@ final class HTTP1MessageParser {
         from start: Int,
         end: Int,
         requestProvider: () -> HTTP1RequestMetadata?,
-        consumeMethod: () -> Void,
         emit: (HTTP1ParserOutput) -> Void
     ) -> Int where Bytes.Element == UInt8, Bytes.Index == Int {
         var index = start
@@ -139,11 +133,7 @@ final class HTTP1MessageParser {
                 return end
             }
             if Self.endsWithDoubleCRLF(headBytes) {
-                parseHead(
-                    requestProvider: requestProvider,
-                    consumeMethod: consumeMethod,
-                    emit: emit
-                )
+                parseHead(requestProvider: requestProvider, emit: emit)
                 return index
             }
         }
@@ -160,7 +150,6 @@ final class HTTP1MessageParser {
     ) -> Int where Bytes.Element == UInt8, Bytes.Index == Int {
         let take = min(remaining, end - start)
         if take > 0 {
-            emit(.bodyChunk(byteCount: take))
             bodyBytes(bytes[start..<(start + take)])
         }
         let left = remaining - take
@@ -205,12 +194,10 @@ final class HTTP1MessageParser {
         from start: Int,
         end: Int,
         remaining: Int,
-        emit: (HTTP1ParserOutput) -> Void,
         bodyBytes: (Bytes.SubSequence) -> Void
     ) -> Int where Bytes.Element == UInt8, Bytes.Index == Int {
         let take = min(remaining, end - start)
         if take > 0 {
-            emit(.bodyChunk(byteCount: take))
             bodyBytes(bytes[start..<(start + take)])
         }
         let left = remaining - take

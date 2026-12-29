@@ -14,7 +14,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-nio-http2.git", from: "1.44.0"),
         .package(url: "https://github.com/apple/swift-certificates.git", from: "1.5.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.0.0"),
-        .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.42.1")
+        .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.44.0")
     ],
     targets: [
         .target(
@@ -23,6 +23,7 @@ let package = Package(
                 "SwiftMITM",
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "SwiftProtobuf", package: "swift-protobuf"),
+                .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio")
             ],
             path: "Inspection/Sources/SwiftMITMInspection"

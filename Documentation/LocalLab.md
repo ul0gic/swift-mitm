@@ -145,7 +145,11 @@ The client receives `data: first` and `data: second`, then `{"X-Lab": "reviewed"
 python3 -m json.tool "$LAB_DIR/replay.har"
 ```
 
-The command prints `replay status=200` and `HAR 1.2 written`. The HAR contains one exchange with measured timings and omitted bodies. Its `queryString` entry for `token` is `[REDACTED]`, and its URL must not contain `lab-demo-token`. The value is synthetic; application-specific secrets still need an application redaction policy. Missing timings or decoded content size are export errors, never invented values.
+The command prints `replay status=200` and `HAR 1.2 written`. The HAR contains one exchange with measured timings and omitted bodies. For this origin, `response.content.mimeType` should be `application/json` and `response.content.text` should be absent. Its `queryString` entry for `token` is `[REDACTED]`, and its URL must not contain `lab-demo-token`. The value is synthetic. Application-specific secrets still need an application redaction policy. Missing timings or decoded content size are export errors.
+
+## Observe native gRPC and WebSocket messages
+
+Before stopping the proxy, run the [gRPC health check and fragmented WebSocket echo](LabMessages.md) in this shell. These optional examples reuse the lab credentials and require HTTP/2 support in curl and additional Python packages. The peers stop when the command exits. Include their inspection records in the final transcript check.
 
 ## Stop and clean up
 
@@ -162,4 +166,4 @@ The proxy transcript should end with `inspectionComplete=true` and `stopped`. `d
 
 ## Other protocols
 
-This origin implements HTTPS and SSE. To exercise gRPC, gRPC-Web, or WebSocket inspection, supply a TLS service and client you control, configure the explicit CONNECT proxy and client CA trust, and pass the origin's trust root through `--origin-ca`. Use HTTP/2 for native gRPC and a `wss` endpoint for WebSockets. Expect `grpc event` or `webSocketMessage decodedBytes=` summaries in the console. Descriptor-backed protobuf field decoding requires an embedding application that loads a schema. See [Embedding](Embedding.md).
+For gRPC-Web, supply a TLS service and client you control, configure the explicit CONNECT proxy and client CA trust, and pass the origin's trust root through `--origin-ca`. Descriptor-backed protobuf field decoding requires an embedding application that loads a schema. See [Embedding](Embedding.md).

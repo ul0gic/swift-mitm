@@ -1,11 +1,15 @@
-# SwiftMITM 0.2.5
-
-## Changed
-
-- Update SwiftNIO to 2.105.2, SwiftNIO SSL to 2.37.8, SwiftNIO HTTP/2 to 1.46.1, and Swift Crypto to 5.2.0 in the package and FirstCapture lockfiles.
-- Update the exact SwiftProtobuf requirement to 1.41.0 for descriptor-backed inspection.
-- Update the GitHub Dependency Review Action to 5.0.1.
+# SwiftMITM 0.2.6
 
 ## Fixed
 
-- Report 0.2.5 in HAR creator metadata.
+- Keep intercepted TLS connections open when trusted PROXY v2 ingress hands HTTP/1.1 traffic to the proxy with HTTP controls enabled.
+- Apply the shared stream limit to cleartext HTTP/1.1 requests on trusted PROXY v2 ingress.
+- Stop processing queued HTTP/1.1 requests if the final write of a replacement response fails.
+- Use the response Content-Type in HAR exports when the capture omits the body.
+- Preserve WebSocket close reasons that fit the capture limit. Omit incomplete reasons.
+
+## Changed
+
+- Use a circular buffer for the inspection queue so removing an event leaves the remaining entries in place.
+- Update the package and FirstCapture lockfiles to SwiftNIO 2.106.1, SwiftNIO SSL 2.39.1, SwiftNIO HTTP/2 1.47.0 and Swift Certificates 1.23.1.
+- Require SwiftProtobuf 1.44.0 for descriptor-backed inspection.

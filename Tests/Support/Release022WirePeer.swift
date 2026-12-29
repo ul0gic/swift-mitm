@@ -2,6 +2,7 @@ import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOPosix
+import XCTest
 
 import SwiftMITM
 
@@ -186,4 +187,15 @@ func release022WireClient(group: EventLoopGroup, port: Int, observation: Release
             }
         }
         .connect(host: "127.0.0.1", port: port))
+}
+
+func release022CloseWireClient(_ client: Channel?) async {
+    if let client {
+        do {
+            try await client.close().flatMapErrorThrowing { error in
+                guard case ChannelError.alreadyClosed = error else { throw error }
+            }.get()
+            try await client.closeFuture.get()
+        } catch { XCTFail("Client cleanup failed: \(error)") }
+    }
 }

@@ -204,11 +204,14 @@ final class WebSocketFrameDecoder {
     }
 
     private func makeFrame() -> Frame {
+        let truncated = total > captured.count
         var closeCode: Int?
         var closeReason: String?
         if opcode == .connectionClose, captured.count >= 2 {
             closeCode = Int(captured[0]) << 8 | Int(captured[1])
-            closeReason = String(bytes: captured.dropFirst(2), encoding: .utf8)
+            if !truncated {
+                closeReason = String(bytes: captured.dropFirst(2), encoding: .utf8)
+            }
         }
         return Frame(
             opcode: opcode,
@@ -216,7 +219,7 @@ final class WebSocketFrameDecoder {
             compressed: compressed,
             bytes: captured,
             byteCount: total,
-            truncated: total > captured.count,
+            truncated: truncated,
             closeCode: closeCode,
             closeReason: closeReason
         )

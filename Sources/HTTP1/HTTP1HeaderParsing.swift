@@ -23,9 +23,9 @@ extension HTTP1MessageParser {
         return fields
     }
 
-    static func isWebSocketUpgrade(_ headers: [HTTPHeaderField]) -> Bool {
+    static func isWebSocketUpgrade(_ headers: [HTTPHeaderField], connectionTokens: Set<String>? = nil) -> Bool {
         tokens(headers, named: "upgrade").contains("websocket")
-            && tokens(headers, named: "connection").contains("upgrade")
+            && (connectionTokens ?? tokens(headers, named: "connection")).contains("upgrade")
     }
 
     static func tokens(_ headers: [HTTPHeaderField], named name: String) -> Set<String> {

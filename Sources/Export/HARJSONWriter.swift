@@ -47,7 +47,8 @@ struct HARJSONWriter {
         try await append(34)
     }
 
-    mutating func fields(_ fields: [HTTPHeaderField], configuration: HARExportConfiguration) async throws {
+    mutating func fields(_ fields: [HTTPHeaderField], configuration: HARExportConfiguration) async throws -> String? {
+        var contentType: String?
         try await raw("[")
         for (index, field) in fields.enumerated() {
             if index > 0 {
@@ -56,19 +57,24 @@ struct HARJSONWriter {
             try await raw("{\"name\":")
             try await string(field.name)
             try await raw(",\"value\":")
-            try await string(redactedHeader(field, configuration: configuration))
+            let name = field.name.lowercased()
+            let value = redactedHeader(name: name, value: field.value, configuration: configuration)
+            try await string(value)
+            if contentType == nil, name == "content-type" {
+                contentType = value
+            }
             try await raw("}")
         }
         try await raw("]")
+        return contentType
     }
 
-    private func redactedHeader(_ field: HTTPHeaderField, configuration: HARExportConfiguration) -> String {
-        let name = field.name.lowercased()
+    private func redactedHeader(name: String, value: String, configuration: HARExportConfiguration) -> String {
         if configuration.redactedHeaderNames.contains(name) {
             return "[REDACTED]"
         }
-        guard ["location", "referer", "content-location", "origin"].contains(name) else { return field.value }
-        return redactedURL(field.value, configuration: configuration)?.string ?? "[REDACTED]"
+        guard ["location", "referer", "content-location", "origin"].contains(name) else { return value }
+        return redactedURL(value, configuration: configuration)?.string ?? "[REDACTED]"
     }
 
     func redactedURL(_ raw: String, configuration: HARExportConfiguration) -> URLComponents? {

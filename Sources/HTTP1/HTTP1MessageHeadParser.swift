@@ -3,7 +3,6 @@ import Foundation
 extension HTTP1MessageParser {
     func parseHead(
         requestProvider: () -> HTTP1RequestMetadata?,
-        consumeMethod: () -> Void,
         emit: (HTTP1ParserOutput) -> Void
     ) {
         defer { headBytes.removeAll(keepingCapacity: true) }
@@ -24,7 +23,6 @@ extension HTTP1MessageParser {
                 startLine: startLine,
                 headers: headerFields,
                 requestProvider: requestProvider,
-                consumeMethod: consumeMethod,
                 emit: emit
             )
         }
@@ -53,7 +51,6 @@ extension HTTP1MessageParser {
         startLine: String,
         headers: [HTTPHeaderField],
         requestProvider: () -> HTTP1RequestMetadata?,
-        consumeMethod: () -> Void,
         emit: (HTTP1ParserOutput) -> Void
     ) {
         let parts = startLine.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
@@ -68,7 +65,6 @@ extension HTTP1MessageParser {
             return
         }
         if status == 101, request?.webSocketUpgradeRequested == true, Self.isWebSocketUpgrade(headers) {
-            consumeMethod()
             emit(.responseHead(status: status, headers: headers))
             emit(.upgraded)
             phase = .tunnel
@@ -78,7 +74,6 @@ extension HTTP1MessageParser {
             fail(emit: emit)
             return
         }
-        consumeMethod()
         emit(.responseHead(status: status, headers: headers))
         enterBody(framing: framing, emit: emit)
     }

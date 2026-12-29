@@ -1,5 +1,6 @@
 import Dispatch
 import Foundation
+import NIOCore
 import SwiftMITM
 import Synchronization
 
@@ -44,7 +45,7 @@ public final class HTTPInspector: HTTPObservationSink, WebSocketObservationSink 
     }
 
     struct Ingress: Sendable {
-        var items: [Item] = []
+        var items = CircularBuffer<Item>(initialCapacity: 0)
         var losses: [Key: InspectionDiagnostic] = [:]
         var failed: Set<Key> = []
         var active: [UUID: CapturedResponseHead.ObservationScope] = [:]
@@ -57,6 +58,14 @@ public final class HTTPInspector: HTTPObservationSink, WebSocketObservationSink 
         var finishedExchanges: Set<UUID> = []
         var baseReservationActive = true
         var observationLossDetected = false
+
+        mutating func discardQueuedItems(budget: InspectionMemoryBudget) {
+            items.removeAll()
+            if queuedBytes > 0 {
+                budget.release(queuedBytes)
+                queuedBytes = 0
+            }
+        }
     }
 
     struct Exchange {
@@ -81,7 +90,7 @@ public final class HTTPInspector: HTTPObservationSink, WebSocketObservationSink 
 
     let configuration: InspectionConfiguration
     let sink: any InspectionEventSink
-    let ingress = Mutex(Ingress())
+    let ingress: Mutex<Ingress>
     let worker = Mutex(Worker())
     let sequences = Mutex<[UUID: UInt64]>([:])
     let queue = DispatchQueue(label: "SwiftMITMInspection.worker")
@@ -90,6 +99,7 @@ public final class HTTPInspector: HTTPObservationSink, WebSocketObservationSink 
     public init(configuration: InspectionConfiguration, sink: any InspectionEventSink) throws {
         let charge = configuration.maximumQueuedItems * 512 + configuration.maximumActiveBodies * 4096
         guard configuration.budget.reserve(charge) else { throw InspectionBudgetError.capacityExceeded }
+        ingress = Mutex(Ingress())
         reservedStorageBytes = charge
         self.configuration = configuration
         self.sink = sink
@@ -97,7 +107,7 @@ public final class HTTPInspector: HTTPObservationSink, WebSocketObservationSink 
 
     deinit {
         ingress.withLock { state in
-            for item in state.items { configuration.budget.release(item.charge) }
+            state.discardQueuedItems(budget: configuration.budget)
             if state.baseReservationActive {
                 configuration.budget.release(reservedStorageBytes)
             }
@@ -205,9 +215,7 @@ public final class HTTPInspector: HTTPObservationSink, WebSocketObservationSink 
         let schedule = ingress.withLock { state in
             state.accepting = false
             state.stopping = true
-            for item in state.items { configuration.budget.release(item.charge) }
-            state.items = []
-            state.queuedBytes = 0
+            state.discardQueuedItems(budget: configuration.budget)
             state.losses = [:]
             if state.running {
                 return false

@@ -136,30 +136,6 @@ final class UpstreamALPNHandler: ChannelInboundHandler, RemovableChannelHandler 
     }
 }
 
-struct ClientHelloInspectionWork: Equatable, Sendable {
-    private(set) var copiedByteCount = 0
-    private(set) var framingByteCount = 0
-    private(set) var completeInspectionByteCount = 0
-    private(set) var completeInspectionCount = 0
-
-    var totalByteCount: Int {
-        copiedByteCount + framingByteCount + completeInspectionByteCount
-    }
-
-    mutating func recordCopy(byteCount: Int) {
-        copiedByteCount += byteCount
-    }
-
-    mutating func recordFraming(byteCount: Int) {
-        framingByteCount += byteCount
-    }
-
-    mutating func recordCompleteInspection(byteCount: Int) {
-        completeInspectionByteCount += byteCount
-        completeInspectionCount += 1
-    }
-}
-
 struct IncrementalClientHelloInspector {
     private var bytes: [UInt8] = []
     private var recordIndex = 0
@@ -169,7 +145,6 @@ struct IncrementalClientHelloInspector {
     private var handshakeHeader: [UInt8] = []
     private var handshakeByteCount = 0
     private var expectedHandshakeByteCount: Int?
-    private(set) var work = ClientHelloInspectionWork()
 
     init() {
         bytes.reserveCapacity(ClientHelloALPNParser.maximumClientHelloBytes)
@@ -182,7 +157,6 @@ struct IncrementalClientHelloInspector {
             throw ProxyALPNError.malformedClientHello
         }
         bytes.append(contentsOf: newBytes)
-        work.recordCopy(byteCount: newBytes.count)
         return try inspectAvailableRecords()
     }
 
@@ -212,7 +186,6 @@ struct IncrementalClientHelloInspector {
         guard pendingRecordEndIndex == nil else { return true }
         guard recordIndex < bytes.count else { return false }
         if !recordTypeValidated {
-            work.recordFraming(byteCount: 1)
             guard bytes[recordIndex] == 22 else {
                 throw ProxyALPNError.malformedClientHello
             }
@@ -223,7 +196,6 @@ struct IncrementalClientHelloInspector {
         guard recordLength <= ClientHelloALPNParser.maximumClientHelloBytes else {
             throw ProxyALPNError.malformedClientHello
         }
-        work.recordFraming(byteCount: 4)
         pendingRecordPayloadIndex = recordIndex + 5
         pendingRecordEndIndex = pendingRecordPayloadIndex + recordLength
         return true
@@ -235,7 +207,6 @@ struct IncrementalClientHelloInspector {
             handshakeHeader.append(
                 contentsOf: bytes[pendingRecordPayloadIndex ..< pendingRecordPayloadIndex + headerByteCount]
             )
-            work.recordFraming(byteCount: headerByteCount)
         }
         handshakeByteCount += recordEndIndex - pendingRecordPayloadIndex
     }
@@ -256,7 +227,6 @@ struct IncrementalClientHelloInspector {
         guard let expectedHandshakeByteCount, handshakeByteCount >= expectedHandshakeByteCount else {
             return nil
         }
-        work.recordCompleteInspection(byteCount: bytes.count)
         guard let metadata = try ClientHelloALPNParser.inspect(bytes) else {
             throw ProxyALPNError.malformedClientHello
         }
@@ -271,7 +241,6 @@ struct IncrementalClientHelloInspector {
 final class PendingTLSReads: ChannelInboundHandler, RemovableChannelHandler {
     typealias InboundIn = ByteBuffer
 
-    let clientALPNOffer: EventLoopFuture<ClientALPNOffer>
     let clientHello: EventLoopFuture<ClientHelloMetadata>
 
     private let clientHelloPromise: EventLoopPromise<ClientHelloMetadata>
@@ -282,14 +251,9 @@ final class PendingTLSReads: ChannelInboundHandler, RemovableChannelHandler {
     private var completed = false
     private var inspector = IncrementalClientHelloInspector()
 
-    var inspectionWork: ClientHelloInspectionWork {
-        inspector.work
-    }
-
     init(eventLoop: EventLoop) {
         clientHelloPromise = eventLoop.makePromise()
         clientHello = clientHelloPromise.futureResult
-        clientALPNOffer = clientHello.map(\.compatibilityALPNOffer)
     }
 
     func readClientHello(on channel: Channel) -> EventLoopFuture<ClientHelloMetadata> {
