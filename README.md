@@ -60,7 +60,7 @@ Loopback binding, upstream certificate verification, and restricted internal des
 
 HTTP/3, QUIC, `h2c` upgrade, and ECH decryption are unsupported. HTTP controls do not edit CONNECT or upgrade handshakes. Certificate pinning can prevent interception; explicit pass-through preserves encrypted connectivity without decrypted capture.
 
-In 0.2.5, trusted PROXY v2 ingress can disconnect intercepted TLS clients during HTTP/1.1 handoff when HTTP control rules are enabled. Cleartext HTTP/1.1 requests on that ingress also bypass the shared stream limit. Use an explicit proxy listener for those sessions on 0.2.5.
+If you use trusted PROXY v2 ingress, upgrade from 0.2.5 to 0.2.6 or later. Version 0.2.6 fixes TLS disconnects during HTTP/1.1 handoff with HTTP controls enabled and applies the shared stream limit to cleartext HTTP/1.1 requests.
 
 ## License
 
