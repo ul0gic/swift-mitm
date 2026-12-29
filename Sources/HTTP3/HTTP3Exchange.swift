@@ -2,6 +2,7 @@ import Foundation
 import HTTP3
 import HTTPTypes
 import NIOCore
+import NIOQUIC
 import NIOQUICHelpers
 
 @available(macOS 27, *)
@@ -42,7 +43,7 @@ final class HTTP3Exchange {
         onDisposed: @escaping () -> Void,
         open: @escaping Open
     ) throws {
-        let allowance = HTTP3Configuration.maximumForwardingBytes
+        let allowance = HTTP3Configuration.exchangeAllowance
         let account = local.makeRetainedByteAccount()
         let shared = configuration.admission?.makeRetainedByteAccount()
         guard account.reserve(allowance), shared?.reserve(allowance) != false else {
@@ -143,8 +144,8 @@ final class HTTP3Exchange {
     func fail(_ error: HTTP3ProxyError) {
         guard !failed, !finished else { return }
         failed = true
-        request?.stop()
         paused = nil
+        request?.stop()
         onEvent(.streamFailure(id: id, error: error))
         let code: HTTP3ErrorCode
         switch error {
@@ -195,5 +196,59 @@ final class HTTP3Exchange {
             channel.triggerUserOutboundEvent(QUICStopSendingEvent(code: applicationCode), promise: nil)
         }
         channel.close(promise: nil)
+    }
+}
+
+@available(macOS 27, *)
+extension HTTP3Exchange {
+    final class Output {
+        static let maximumWrites = 256
+        private var bytes = 0
+        private var writes = 0
+        private weak var relay: Relay?
+
+        func canSubmit(_ payload: Int) -> Bool {
+            // A type byte, up to eight length bytes and the two-byte static QPACK prefix.
+            let overhead = 1 + 8 + 2
+            return writes < Self.maximumWrites && payload + overhead <= HTTP3Configuration.maximumOutputBytes - bytes
+        }
+
+        func install(on peer: Channel, relay: Relay) throws {
+            guard let options = peer.syncOptions else { throw HTTP3ProxyError.transportFailure }
+            self.relay = relay
+            let bound = NIOLoopBound(self, eventLoop: peer.eventLoop)
+            try options.setOption(QUICStreamWriteRetentionOption()) { count, released in
+                let output = bound.value
+                guard let relay = output.relay else { throw HTTP3ProxyError.cancelled }
+                guard count <= HTTP3Configuration.maximumOutputBytes - output.bytes,
+                      output.writes < Self.maximumWrites else { throw HTTP3ProxyError.resourceLimit }
+                output.bytes += count
+                output.writes += 1
+                relay.exchange.track(released) { _ in
+                    output.bytes -= count
+                    output.writes -= 1
+                    relay.progress()
+                }
+            }
+        }
+    }
+}
+
+@available(macOS 27, *)
+extension HTTP3Frame {
+    func forwardingSize() throws -> Int {
+        switch self {
+        case let .headers(headers):
+            var bytes = 0
+            for field in headers.fields {
+                bytes += 32 + field.name.rawName.utf8.count + field.withUnsafeBytesOfValue { $0.count }
+                guard bytes <= HTTP3Configuration.maximumFieldBytes else { throw HTTP3ProxyError.resourceLimit }
+            }
+            return bytes
+        case let .data(data):
+            return data.payload.readableBytes
+        default:
+            throw HTTP3ProxyError.unsupportedProtocol
+        }
     }
 }

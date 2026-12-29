@@ -99,9 +99,24 @@ struct HTTP3Transport: Sendable {
                     let noMoreConnections: @Sendable () -> Void = {
                         if identity == nil { state.value.client = nil }
                     }
+                    var options = quicConfiguration(server: identity != nil)
+                    options.reserveConnection = {
+                        guard state.value.accepting else { throw HTTP3ProxyError.cancelled }
+                        let release: @Sendable () -> Void
+                        do {
+                            release = try reserve(.retainedBytes(HTTP3Configuration.connectionWindow))
+                        } catch ResourceAdmissionError.capacityExceeded {
+                            onEvent(.connectionFailure(id: UUID(), error: .resourceLimit))
+                            throw HTTP3ProxyError.resourceLimit
+                        }
+                        return {
+                            release()
+                            loop.execute { state.value.disposed() }
+                        }
+                    }
                     let handler = QUIC(
                         channel: socket,
-                        quicConfiguration: quicConfiguration(server: identity != nil),
+                        quicConfiguration: options,
                         connectionLimits: connectionLimits,
                         asyncVerifier: verifier,
                         authenticator: identity,
@@ -158,28 +173,13 @@ private final class Runtime {
         sockets?.close()
     }
 
-    private func disposed() {
+    func disposed() {
         guard shutdown != nil, transport.local.usage.streams == 0 else { return }
         endDrain()
-        if parentsClosed && connections.isEmpty {
+        if parentsClosed, connections.isEmpty, transport.local.usage.retainedBytes == 0 {
             let completion = shutdown
             shutdown = nil
             completion?.resume()
-        }
-    }
-
-    private func reserve(_ kind: ResourceAdmissionController.Kind) throws -> () -> Void {
-        let local = try transport.local.acquire(kind)
-        let shared: ResourceReservation?
-        do {
-            shared = try transport.configuration.admission?.acquire(kind)
-        } catch {
-            local.release()
-            throw error
-        }
-        return {
-            shared?.release()
-            local.release()
         }
     }
 
@@ -191,7 +191,7 @@ private final class Runtime {
             guard handshakes < transport.configuration.maximumPendingHandshakes else {
                 throw HTTP3ProxyError.resourceLimit
             }
-            release = try reserve(.connection(destination: destination))
+            release = try transport.reserve(.connection(destination: destination))
         } catch {
             transport.onEvent(.connectionFailure(id: id, error: .resourceLimit))
             throw HTTP3ProxyError.resourceLimit
@@ -219,7 +219,7 @@ private final class Runtime {
             guard pair.requests < transport.configuration.maximumRequestStreamsPerConnection else {
                 throw HTTP3ProxyError.resourceLimit
             }
-            let release = try reserve(.stream)
+            let release = try transport.reserve(.stream)
             pair.requests += 1
             let dispose = {
                 release()

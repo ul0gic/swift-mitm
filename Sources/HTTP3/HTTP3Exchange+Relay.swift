@@ -1,17 +1,18 @@
 import HTTP3
 import HTTPTypes
 import NIOCore
+import NIOQUIC
 
 @available(macOS 27, *)
 extension HTTP3Exchange {
     final class Relay: ChannelInboundHandler {
         typealias InboundIn = HTTP3Frame
 
-        fileprivate let exchange: HTTP3Exchange
+        let exchange: HTTP3Exchange
         private let observation: HTTPBodyObservation
         private var peer: Channel?
         private var open: HTTP3Exchange.Open?
-        private static let maximumWrites = 256
+        private let output = Output()
         private var pending = CircularBuffer<(frame: HTTP3Frame, bytes: Int)>(initialCapacity: 1)
         private var writes = 0
         private var draining = false
@@ -21,10 +22,13 @@ extension HTTP3Exchange {
         private var outputClosing = false
         private var readScheduled = false
         private weak var context: ChannelHandlerContext?
-        private weak var input: RelayInput?
 
-        fileprivate var hasPending: Bool { !pending.isEmpty }
-        fileprivate var hasPeer: Bool { peer != nil }
+        // One byte can finish a section. Each remaining static QPACK byte expands to at most 101 bytes.
+
+        private static let headReadLimit = 1 + (
+            HTTP3Configuration.maximumForwardingBytes - HTTP3Configuration.maximumReadBytes
+                - HTTP3Configuration.maximumFieldBytes
+        ) / 101
 
         init(
             exchange: HTTP3Exchange,
@@ -39,9 +43,10 @@ extension HTTP3Exchange {
         }
 
         func install(on channel: Channel) throws {
-            let input = RelayInput(self)
-            self.input = input
-            try channel.pipeline.syncOperations.addHandler(input, position: .first)
+            if let peer { try output.install(on: peer, relay: self) }
+            guard let options = channel.syncOptions else { throw HTTP3ProxyError.transportFailure }
+            try options.setOption(QUICStreamReadLimitOption(), value: Self.headReadLimit)
+            try channel.pipeline.syncOperations.addHandler(RelayInput(self), position: .first)
             try channel.pipeline.syncOperations.addHandler(self)
         }
 
@@ -60,10 +65,15 @@ extension HTTP3Exchange {
             let frame = unwrapInboundIn(data)
             let bytes: Int
             do {
-                bytes = try Self.size(frame)
+                bytes = try frame.forwardingSize()
                 try exchange.reserve(bytes)
                 do {
+                    let readingHead = awaitingHead
                     try observe(frame)
+                    if readingHead, !awaitingHead {
+                        guard let options = context.channel.syncOptions else { throw HTTP3ProxyError.transportFailure }
+                        try options.setOption(QUICStreamReadLimitOption(), value: HTTP3Configuration.maximumReadBytes)
+                    }
                 } catch {
                     exchange.release(bytes)
                     throw error
@@ -87,27 +97,17 @@ extension HTTP3Exchange {
                         self.exchange.fail(.cancelled)
                         return
                     }
+                    do {
+                        try self.output.install(on: stream, relay: self)
+                    } catch {
+                        self.exchange.fail(error)
+                        return
+                    }
                     self.peer = stream
                     self.progress()
                 case let .failure(error):
                     self.exchange.fail(error, fallback: .upstreamConnectionFailed)
                 }
-            }
-        }
-
-        private static func size(_ frame: HTTP3Frame) throws -> Int {
-            switch frame {
-            case let .headers(headers):
-                var bytes = 0
-                for field in headers.fields {
-                    bytes += 32 + field.name.rawName.utf8.count + field.withUnsafeBytesOfValue { $0.count }
-                    guard bytes <= HTTP3Configuration.maximumFieldBytes else { throw HTTP3ProxyError.resourceLimit }
-                }
-                return bytes
-            case let .data(data):
-                return data.payload.readableBytes
-            default:
-                throw HTTP3ProxyError.unsupportedProtocol
             }
         }
 
@@ -200,7 +200,6 @@ extension HTTP3Exchange {
                     truncated: total > UInt64(exchange.configuration.captureBodyLimit)
                 ))
             }
-            input?.discard()
             discardPending()
         }
 
@@ -208,7 +207,7 @@ extension HTTP3Exchange {
             while let item = pending.popFirst() { exchange.release(item.bytes) }
         }
 
-        private var stopped: Bool { observation.direction == .request && exchange.requestStopped }
+        fileprivate var stopped: Bool { observation.direction == .request && exchange.requestStopped }
 
         private func outputFailed(_ error: Error) {
             if stopped { return }
@@ -226,7 +225,9 @@ extension HTTP3Exchange {
         private func drain(to peer: Channel) {
             draining = true
             defer { draining = false }
-            while !exchange.failed, writes < Self.maximumWrites, let item = pending.popFirst() {
+            while !exchange.failed, !stopped, writes < Output.maximumWrites,
+                  let next = pending.first, output.canSubmit(next.bytes),
+                  let item = pending.popFirst() {
                 writes += 1
                 exchange.track(peer.writeAndFlush(item.frame)) { [bytes = item.bytes] result in
                     self.writes -= 1
@@ -276,108 +277,30 @@ extension HTTP3Exchange {
         }
     }
 
-    // The HTTP/3 codec decodes a whole read at once and suppresses read completion for partial frames.
+    // The HTTP/3 codec suppresses read completion for partial frames.
 
-    private final class RelayInput: ChannelDuplexHandler {
+    private final class RelayInput: ChannelInboundHandler {
         typealias InboundIn = ByteBuffer
-        typealias InboundOut = ByteBuffer
-        typealias OutboundIn = ByteBuffer
-        typealias OutboundOut = ByteBuffer
-
-        // One byte can complete the previous field section. Each remaining static QPACK byte costs at most 101.
-
-        private static let maximumSliceBytes = 1 + (
-            HTTP3Configuration.maximumForwardingBytes - HTTP3Configuration.maximumReadBytes
-                - HTTP3Configuration.maximumFieldBytes
-        ) / 101
-
         private weak var relay: Relay?
-        private var held = ByteBuffer()
-        private var closeHeld = false
-        private var discarding = false
 
         init(_ relay: Relay) {
             self.relay = relay
         }
 
-        func discard() {
-            discarding = true
-            closeHeld = false
-            releaseHeld()
-        }
-
-        private func releaseHeld() {
-            guard held.capacity > 0 else { return }
-            held = ByteBuffer()
-            relay?.exchange.release(HTTP3Configuration.maximumReadBytes)
-        }
-
         func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-            guard !discarding, let relay else { return }
-            if relay.hasPeer, held.readableBytes == 0 {
-                context.fireChannelRead(data)
-                return
-            }
-            let bytes = unwrapInboundIn(data)
-            guard bytes.readableBytes > 0 else { return }
-            let limit = HTTP3Configuration.maximumReadBytes
-            guard bytes.readableBytes <= limit - held.writerIndex else {
-                relay.exchange.fail(.resourceLimit)
-                return
-            }
-            if held.capacity == 0 {
-                do {
-                    try relay.exchange.reserve(limit)
-                } catch {
-                    relay.exchange.fail(error)
-                    return
-                }
-                held = context.channel.allocator.buffer(capacity: limit)
-            }
-            held.writeImmutableBuffer(bytes)
-        }
-
-        func channelReadComplete(context: ChannelHandlerContext) {
-            guard !discarding else { return }
-            if held.readableBytes == 0, !closeHeld { context.fireChannelReadComplete() }
-            deliver(context: context)
-        }
-
-        func read(context: ChannelHandlerContext) {
-            if held.readableBytes > 0 || closeHeld {
-                deliver(context: context)
-            } else {
-                context.read()
-            }
-        }
-
-        private func deliver(context: ChannelHandlerContext) {
-            while held.readableBytes > 0, let relay, !relay.hasPending {
-                let count = relay.hasPeer ? held.readableBytes : min(Self.maximumSliceBytes, held.readableBytes)
-                // The decoder can keep a partial frame after we release the held read.
-                let slice = context.channel.allocator.buffer(bytes: held.readableBytesView.prefix(count))
-                held.moveReaderIndex(forwardBy: count)
-                if held.readableBytes == 0 { releaseHeld() }
-                context.fireChannelRead(wrapInboundOut(slice))
-                context.fireChannelReadComplete()
-            }
-            if held.readableBytes == 0, closeHeld {
-                closeHeld = false
-                context.fireUserInboundEventTriggered(ChannelEvent.inputClosed)
-                context.fireChannelReadComplete()
-            }
-            relay?.progress()
+            guard let relay, !relay.stopped, !relay.exchange.failed else { return }
+            context.fireChannelRead(data)
         }
 
         func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
-            if event as? ChannelEvent == .inputClosed {
-                if discarding { return }
-                if held.readableBytes > 0 {
-                    closeHeld = true
-                    return
-                }
-            }
+            // STOP_SENDING may truncate a DATA frame. Passing that boundary as FIN causes H3_FRAME_ERROR.
+            if event as? ChannelEvent == .inputClosed, let relay, relay.stopped || relay.exchange.failed { return }
             context.fireUserInboundEventTriggered(event)
+        }
+
+        func channelReadComplete(context: ChannelHandlerContext) {
+            context.fireChannelReadComplete()
+            relay?.progress()
         }
     }
 }

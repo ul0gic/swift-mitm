@@ -67,6 +67,12 @@ public struct HTTP3Configuration: Sendable {
     static let maximumReadBytes = 16 * 1024
     static let maximumFieldBytes = 32 * 1024
     static let maximumForwardingBytes = 64 * 1024
+    static let maximumOutputBytes = 64 * 1024
+    static let streamWindow = 4 * maximumReadBytes
+    static let connectionWindow = 4 * streamWindow
+    static let exchangeAllowance = maximumForwardingBytes + 2 * maximumOutputBytes
+
+    static let minimumRetainedBytes = max(connectionWindow, exchangeAllowance)
 
     public init(route: HTTP3FixedRoute) {
         self.route = route
@@ -76,7 +82,7 @@ public struct HTTP3Configuration: Sendable {
         guard (1...1024).contains(maximumConnections),
               (1...256).contains(maximumPendingHandshakes),
               (1...1024).contains(maximumRequestStreamsPerConnection),
-              (Self.maximumForwardingBytes...256 * 1024 * 1024).contains(maximumRetainedBytes),
+              (Self.minimumRetainedBytes...256 * 1024 * 1024).contains(maximumRetainedBytes),
               (0...maximumRetainedBytes).contains(captureBodyLimit),
               (Duration.seconds(1)...Duration.seconds(30)).contains(handshakeDeadline) else {
             throw HTTP3ProxyError.invalidConfiguration

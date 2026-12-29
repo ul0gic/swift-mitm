@@ -22,6 +22,15 @@ extension HTTP3Transport {
         return AsyncVerifier(certificateVerification: .fullVerification, eventLoop: loop)
     }
 
+    func reserve(_ kind: ResourceAdmissionController.Kind) throws -> @Sendable () -> Void {
+        let local = try self.local.acquire(kind)
+        let shared = try configuration.admission?.acquire(kind)
+        return {
+            shared?.release()
+            local.release()
+        }
+    }
+
     var connectionLimits: QUICConnectionLimits {
         .perHandler(
             activeLimit: configuration.maximumConnections,
@@ -44,6 +53,7 @@ extension HTTP3Transport {
                 ),
                 applicationProtocols: ["h3"]
             )
+            options.enforceServerName = true
             options.initialMaxStreamsBidi = configuration.maximumRequestStreamsPerConnection
         } else {
             options = .forClient(
@@ -51,6 +61,11 @@ extension HTTP3Transport {
                 applicationProtocols: ["h3"]
             )
         }
+        options.useFixedReceiveWindows = true
+        options.initialMaxData = HTTP3Configuration.connectionWindow
+        options.initialMaxStreamDataBidiLocal = HTTP3Configuration.streamWindow
+        options.initialMaxStreamDataBidiRemote = HTTP3Configuration.streamWindow
+        options.initialMaxStreamDataUni = HTTP3Configuration.streamWindow
         options.maxDatagramFrameSize = 0
         options.maxStreamChannelReadBytes = HTTP3Configuration.maximumReadBytes
         // HTTP/3 drains before the UDP parents receive their shutdown event.
@@ -65,6 +80,7 @@ extension HTTP3Transport {
     ) throws {
         var configuration = HTTP3ServerConfiguration.defaults
         configuration.emitFrames = true
+        configuration.maximumEncodedFieldSectionSize = HTTP3Configuration.maximumFieldBytes
         let h3 = Handler.server(
             eventLoop: channel.eventLoop,
             configuration: configuration,
@@ -79,6 +95,7 @@ extension HTTP3Transport {
     static func installClient(on channel: Channel, loop: EventLoop, creator: NIOQUIC.QUICStreamCreator) throws {
         var configuration = HTTP3ClientConfiguration.defaults
         configuration.emitFrames = true
+        configuration.maximumEncodedFieldSectionSize = HTTP3Configuration.maximumFieldBytes
         let h3 = Handler.client(
             eventLoop: loop,
             configuration: configuration,
