@@ -1,5 +1,5 @@
 {
-  "originHash" : "3dbff868d215764527085cb973eebfd79d1238d7168a417ff8c3b028d9a0f3e7",
+  "originHash" : "d65a685771417fb8ad222679431574c1ec4a2b672701a34d003c0bac7ba4ad3e",
   "pins" : [
     {
       "identity" : "swift-algorithms",
@@ -96,7 +96,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ul0gic/swift-network-evolution.git",
       "state" : {
-        "revision" : "88dcaab5684210799273c89693937415eae24f3d"
+        "revision" : "eba68862fd365d0706200bb38479c90cbee21e82",
+        "version" : "0.9.1-swift-mitm.1"
       }
     },
     {
@@ -131,7 +132,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ul0gic/swift-nio-http3.git",
       "state" : {
-        "revision" : "2dc5f95da8d1106dee681db97b0b555bef501efe"
+        "revision" : "2dc5f95da8d1106dee681db97b0b555bef501efe",
+        "version" : "0.6.1-swift-mitm.1"
       }
     },
     {
@@ -139,7 +141,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ul0gic/swift-nio-quic.git",
       "state" : {
-        "revision" : "fd31b026555f7d654054240fb663983bcacd687e"
+        "revision" : "2e19d9e277a0339c0911306920b17f7492ed1ebc",
+        "version" : "0.9.2-swift-mitm.1"
       }
     },
     {
@@ -201,7 +204,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ul0gic/swift-tls.git",
       "state" : {
-        "revision" : "137eefa1bdb00b6499fc66626f5ff67169caabd4"
+        "revision" : "137eefa1bdb00b6499fc66626f5ff67169caabd4",
+        "version" : "0.2.3-swift-mitm.1"
       }
     }
   ],

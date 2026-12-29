@@ -47,7 +47,7 @@ Structured capture and opaque metadata observe forwarded traffic. They are not a
 
 ## Protocol limits
 
-- Use the experimental <doc:HTTP3> listener only in an isolated lab. It verifies the origin certificate and checks the request authority. It cannot reject a mismatched server name before TLS key agreement.
+- Use the experimental <doc:HTTP3> listener only in an isolated lab. It verifies the origin certificate and checks the request authority. It rejects a mismatched server name before TLS key agreement.
 - No `h2c` upgrade. Prior-knowledge HTTP/2 requires an explicitly authorized destination.
 - No ECH decryption or general opaque-protocol decoding
 - HTTP/2 WebSocket capture requires origin-enabled extended `CONNECT`; malformed candidates affect only their paired stream

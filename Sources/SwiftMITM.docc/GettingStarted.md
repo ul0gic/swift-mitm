@@ -4,23 +4,23 @@ Create a certificate authority, choose one ingress for one listener, start the p
 
 ## Add the package
 
-The package requires Swift tools 6.4 and targets macOS 26 or later. The project's pull requests build with Xcode 27.1.
-
-For TCP, set the minimum package version to 0.2.6.
+The package requires Swift tools 6.4 and targets macOS 26 or later. Add swift-mitm to your package dependencies.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ul0gic/swift-mitm.git", from: "0.2.6")
+    .package(url: "https://github.com/ul0gic/swift-mitm.git", from: "0.3.0")
 ]
 ```
 
 Add `.product(name: "SwiftMITM", package: "swift-mitm")` to the consuming target's dependencies.
 
-For experimental <doc:HTTP3> support on macOS 27, use a local checkout of this branch. Select the same `SwiftMITM` product. Version 0.2.6 does not include HTTP/3.
+The same product includes experimental <doc:HTTP3> support on macOS 27 or later. If your deployment target is macOS 26, guard uses of ``HTTP3ProxyServer`` with `if #available(macOS 27, *)`.
+
+SwiftPM resolves four transport forks even for TCP-only apps. If your app depends directly on `swift-nio-http3`, `swift-nio-quic`, `swift-network-evolution` or `swift-tls`, check that both packages use the same source and compatible versions.
 
 Review <doc:CaptureEvents#Migrate-exhaustive-event-handling-for-0.2.0> before adopting transparent ingress or exhaustively switching on ``CaptureEvent``.
 
-When upgrading from 0.2.1, review <doc:CaptureEvents#Migrate-from-0.2.1-to-0.2.2-or-later>. Add the `SwiftMITMInspection` product to your executable target when semantic decoding is needed; the `SwiftMITM` product alone supplies raw capture and forwarding.
+When upgrading from 0.2.1, review <doc:CaptureEvents#Migrate-from-0.2.1-to-0.2.2-or-later>. Add the `SwiftMITMInspection` product to your executable target when semantic decoding is needed. The `SwiftMITM` product alone supplies raw capture and forwarding.
 
 ## Start an explicit CONNECT listener
 

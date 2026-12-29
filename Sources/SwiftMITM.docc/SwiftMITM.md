@@ -1,10 +1,12 @@
 # ``SwiftMITM``
 
-Embed an authorized explicit or trusted-transparent interception proxy with verified upstream connections, bounded capture, and explicit lifecycle ownership.
+Inspect HTTP traffic from a macOS app with a proxy that verifies upstream connections.
 
 ## Overview
 
-SwiftMITM accepts explicit HTTP `CONNECT` tunnels by default. Select `.explicitHTTP` to forward ordinary HTTP requests as well, or `.priorKnowledgeHTTP2` for a configured HTTP/2 destination. Trusted PROXY v2 ingress checks the forwarder's TCP peer address before accepting its destination metadata. The transparent classifier captures supported protocols and can forward other traffic as opaque TCP. See <doc:SecurityModel>.
+On TCP, ``ProxyServer`` accepts explicit HTTP `CONNECT` tunnels by default. Select `.explicitHTTP` to forward ordinary HTTP requests as well, or `.priorKnowledgeHTTP2` for a configured HTTP/2 destination. Trusted PROXY v2 ingress checks the forwarder's TCP peer address before accepting its destination metadata. The transparent classifier captures supported protocols and can forward other traffic as opaque TCP. See <doc:SecurityModel>.
+
+On macOS 27 or later, start ``HTTP3ProxyServer`` separately to capture <doc:HTTP3> traffic for one origin over QUIC.
 
 The package owns interception mechanics. The embedding application owns authorization, CA persistence, trust installation and removal, client proxy configuration, transparent forwarding, listener access control, event storage, redaction, filtering, and presentation.
 

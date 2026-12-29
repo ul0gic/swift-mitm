@@ -96,7 +96,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ul0gic/swift-network-evolution.git",
       "state" : {
-        "revision" : "4d1a52d9c87ff72eeaf8f3772cb3473e857b8878"
+        "revision" : "eba68862fd365d0706200bb38479c90cbee21e82",
+        "version" : "0.9.1-swift-mitm.1"
       }
     },
     {
@@ -131,7 +132,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ul0gic/swift-nio-http3.git",
       "state" : {
-        "revision" : "f58e2d0ba79b3794d21f29160d44f37bcb344ab7"
+        "revision" : "2dc5f95da8d1106dee681db97b0b555bef501efe",
+        "version" : "0.6.1-swift-mitm.1"
       }
     },
     {
@@ -139,7 +141,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ul0gic/swift-nio-quic.git",
       "state" : {
-        "revision" : "941158f5aafe0a497e6cfb354e697678697ac38b"
+        "revision" : "2e19d9e277a0339c0911306920b17f7492ed1ebc",
+        "version" : "0.9.2-swift-mitm.1"
       }
     },
     {
@@ -199,10 +202,10 @@
     {
       "identity" : "swift-tls",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-tls.git",
+      "location" : "https://github.com/ul0gic/swift-tls.git",
       "state" : {
-        "revision" : "8e0343baa2e462b1f0e2458e0d974e11fab7195b",
-        "version" : "0.2.2"
+        "revision" : "137eefa1bdb00b6499fc66626f5ff67169caabd4",
+        "version" : "0.2.3-swift-mitm.1"
       }
     }
   ],

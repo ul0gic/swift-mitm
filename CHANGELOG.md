@@ -2,6 +2,23 @@
 
 All notable SwiftMITM changes are recorded here. The project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## 0.3.0 - 2026-12-29
+
+### Added
+
+- Capture HTTP/3 over QUIC for one controlled origin on macOS 27 or later with `HTTP3ProxyServer` in the `SwiftMITM` product.
+- Observe HTTP/3 fields, trailers and body bytes. Report a stopped upload separately from the response.
+
+### Changed
+
+- Replace the vendored HTTP/1 codec and C parser with a Swift codec that preserves header and trailer value bytes.
+- Accept only HTTP/1.0 and HTTP/1.1 in the codec. End HTTP parsing on every 101 response. Reject upgrade requests whose transfer coding does not end in `chunked` when Transfer-Encoding is present.
+- Resolve four versioned transport forks for both TCP and HTTP/3 consumers.
+
+### Fixed
+
+- Forward the first WebSocket frame without waiting for another read when it arrives with the 101 response.
+
 ## 0.2.6 - 2026-12-28
 
 ### Fixed

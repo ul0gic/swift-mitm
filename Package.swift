@@ -14,11 +14,11 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-nio-http2.git", from: "1.44.0"),
         .package(
             url: "https://github.com/ul0gic/swift-nio-http3.git",
-            revision: "2dc5f95da8d1106dee681db97b0b555bef501efe"
+            exact: "0.6.1-swift-mitm.1"
         ),
         .package(
             url: "https://github.com/ul0gic/swift-nio-quic.git",
-            revision: "fd31b026555f7d654054240fb663983bcacd687e"
+            exact: "0.9.2-swift-mitm.1"
         ),
         .package(url: "https://github.com/apple/swift-nio-quic-helpers.git", from: "0.1.3"),
         .package(url: "https://github.com/apple/swift-http-types.git", from: "1.9.0"),
