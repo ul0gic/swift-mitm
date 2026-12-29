@@ -78,11 +78,16 @@ public final class HTTPInspector: HTTPObservationSink, WebSocketObservationSink 
         var responseEnded = false
     }
 
+    struct SocketState {
+        let decoder: WebSocketMessageDecoder
+        var wire: UInt64 = 0
+        var decoded: UInt64 = 0
+    }
+
     struct Worker {
         var bodies: [Key: HTTPInspectionBody] = [:]
         var exchanges: [Key: Exchange] = [:]
-        var sockets: [Key: WebSocketMessageDecoder] = [:]
-        var offsets: [Key: (wire: UInt64, decoded: UInt64)] = [:]
+        var sockets: [Key: SocketState] = [:]
         var current: Item?
         var bodyAccepted = false
         var wsConsumed = 0

@@ -67,7 +67,7 @@ extension HTTPInspector {
             } else {
                 emit(key.context, wire: 0..<0, decoded: 0..<0, chain: [], payload: .diagnostic(diagnostic))
             }
-            state.sockets.removeValue(forKey: key)?.terminate()
+            state.sockets.removeValue(forKey: key)?.decoder.terminate()
             if state.current?.key == key {
                 if let current = state.current {
                     configuration.budget.release(current.charge)
@@ -131,10 +131,7 @@ extension HTTPInspector {
             for key in state.bodies.keys.filter({ $0.id == id }) {
                 state.bodies.removeValue(forKey: key)?.fail(.incompleteTransport)
             }
-            for key in state.sockets.keys.filter({ $0.id == id }) {
-                state.sockets.removeValue(forKey: key)?.terminate()
-            }
-            cleanup(id, state: &state)
+            cleanupIncludingSockets(id, state: &state)
         }
     }
 
@@ -179,7 +176,7 @@ extension HTTPInspector {
         } else {
             emit(key.context, wire: 0..<0, decoded: 0..<0, chain: [], payload: .diagnostic(diagnostic))
         }
-        state.sockets.removeValue(forKey: key)?.terminate()
+        state.sockets.removeValue(forKey: key)?.decoder.terminate()
         ingress.withLock { _ = $0.failed.insert(key) }
     }
 
@@ -193,14 +190,15 @@ extension HTTPInspector {
         case let .capture(event): return try processCapture(event, key: item.key, state: &state)
         case let .wsStart(frame):
             if state.sockets[item.key] == nil {
-                state.sockets[item.key] = try WebSocketMessageDecoder(
+                let decoder = try WebSocketMessageDecoder(
                     direction: frame.direction,
                     negotiatedExtensions: state.exchanges[exchangeKey(item.key)]?.extensions ?? [],
                     budget: configuration.budget,
                     maximumMessageBytes: configuration.maximumMessageBytes
                 )
+                state.sockets[item.key] = SocketState(decoder: decoder)
             }
-            try state.sockets[item.key]?.startFrame(
+            try state.sockets[item.key]?.decoder.startFrame(
                 opcode: frame.opcode,
                 fin: frame.fin,
                 compressed: frame.compressed,
@@ -239,38 +237,32 @@ extension HTTPInspector {
     }
 
     private func socketBytes(_ bytes: [UInt8], key: Key, state: inout Worker) throws -> Bool {
-        guard let decoder = state.sockets[key] else { return true }
-        var offsets = state.offsets[key, default: (0, 0)]
+        guard var socket = state.sockets[key] else { return true }
+        let wireEnd = socket.wire + UInt64(bytes.count)
         let progress = try bytes.withUnsafeBytes { input in
-            try decoder.feed(UnsafeRawBufferPointer(rebasing: input[state.wsConsumed...])) { output in
-                try self.socketOutput(
-                    output,
-                    key: key,
-                    wireEnd: offsets.wire + UInt64(bytes.count),
-                    offsets: &offsets
-                )
+            try socket.decoder.feed(UnsafeRawBufferPointer(rebasing: input[state.wsConsumed...])) { output in
+                try self.socketOutput(output, key: key, wireEnd: wireEnd, decoded: &socket.decoded)
             }
         }
         state.wsConsumed += progress.consumedBytes
         if !progress.outputLimit {
-            offsets.wire += UInt64(bytes.count)
+            socket.wire = wireEnd
         }
-        state.offsets[key] = offsets
+        state.sockets[key] = socket
         return !progress.outputLimit && state.wsConsumed == bytes.count
     }
 
     private func endSocketFrame(_ key: Key, state: inout Worker) throws -> Bool {
-        guard let decoder = state.sockets[key] else { return true }
-        var offsets = state.offsets[key, default: (0, 0)]
-        let progress = try decoder.endFrame { output in
-            try self.socketOutput(output, key: key, wireEnd: offsets.wire, offsets: &offsets)
+        guard var socket = state.sockets[key] else { return true }
+        let progress = try socket.decoder.endFrame { output in
+            try self.socketOutput(output, key: key, wireEnd: socket.wire, decoded: &socket.decoded)
         }
-        state.offsets[key] = offsets
+        state.sockets[key] = socket
         if let message = progress.message {
             emit(
                 key.context,
-                wire: 0..<offsets.wire,
-                decoded: 0..<offsets.decoded,
+                wire: 0..<socket.wire,
+                decoded: 0..<socket.decoded,
                 chain: [],
                 payload: .webSocketMessage(message)
             )
@@ -282,17 +274,17 @@ extension HTTPInspector {
         _ bytes: UnsafeRawBufferPointer,
         key: Key,
         wireEnd: UInt64,
-        offsets: inout (wire: UInt64, decoded: UInt64)
+        decoded: inout UInt64
     ) throws {
         let charge = bytes.count * 2
         guard configuration.budget.reserve(charge) else { throw InspectionBudgetError.capacityExceeded }
         defer { configuration.budget.release(charge) }
-        let start = offsets.decoded
-        offsets.decoded += UInt64(bytes.count)
+        let start = decoded
+        decoded += UInt64(bytes.count)
         emit(
             key.context,
             wire: 0..<wireEnd,
-            decoded: start..<offsets.decoded,
+            decoded: start..<decoded,
             chain: [],
             payload: .webSocketChunk(Array(bytes))
         )
