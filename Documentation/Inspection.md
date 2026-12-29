@@ -45,7 +45,7 @@ The executable does not bundle or start protocol peers. A peer's successful resp
 
 | Capability | Public path | Limit |
 |---|---|---|
-| HTTP/1.1 and HTTP/2 | Explicit HTTP, HTTPS CONNECT, and configured prior-knowledge HTTP/2 | HTTP/3 and QUIC are unsupported. |
+| HTTP/1.1 and HTTP/2 | Explicit HTTP, HTTPS CONNECT, and configured prior-knowledge HTTP/2 | The inspector does not process [HTTP/3 events](../Sources/SwiftMITM.docc/HTTP3.md). |
 | HTTP capture and observation | `ProxyServer` plus `HTTPInspector` | The inspector is opt-in; raw capture retention remains separate. |
 | Content decoding | `gzip`, `deflate`, and Brotli content codings | Malformed or unsupported coding ends that observation with a diagnostic. |
 | SSE | Incremental event-stream parser | Event and line limits are configurable through `InspectionConfiguration`. |

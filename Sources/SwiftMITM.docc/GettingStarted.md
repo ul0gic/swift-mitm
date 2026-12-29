@@ -6,7 +6,7 @@ Create a certificate authority, choose one ingress for one listener, start the p
 
 The package requires Swift tools 6.4 and targets macOS 26 or later. The project's pull requests build with Xcode 27.1.
 
-Set the package dependency's minimum version to 0.2.6.
+For TCP, set the minimum package version to 0.2.6.
 
 ```swift
 dependencies: [
@@ -15,6 +15,8 @@ dependencies: [
 ```
 
 Add `.product(name: "SwiftMITM", package: "swift-mitm")` to the consuming target's dependencies.
+
+For experimental <doc:HTTP3> support on macOS 27, use a local checkout of this branch. Select the same `SwiftMITM` product. Version 0.2.6 does not include HTTP/3.
 
 Review <doc:CaptureEvents#Migrate-exhaustive-event-handling-for-0.2.0> before adopting transparent ingress or exhaustively switching on ``CaptureEvent``.
 

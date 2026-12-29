@@ -47,7 +47,8 @@ Structured capture and opaque metadata observe forwarded traffic. They are not a
 
 ## Protocol limits
 
-- No UDP, QUIC, HTTP/3, or `h2c` upgrade; prior-knowledge HTTP/2 requires an explicitly authorized destination
+- Use the experimental <doc:HTTP3> listener only in an isolated lab. It verifies the origin certificate and checks the request authority. It cannot reject a mismatched server name before TLS key agreement.
+- No `h2c` upgrade. Prior-knowledge HTTP/2 requires an explicitly authorized destination.
 - No ECH decryption or general opaque-protocol decoding
 - HTTP/2 WebSocket capture requires origin-enabled extended `CONNECT`; malformed candidates affect only their paired stream
 - Raw capture preserves compressed bytes; optional `SwiftMITMInspection` decodes supported WebSocket `permessage-deflate`, gzip, deflate, and Brotli representations under separate observation limits

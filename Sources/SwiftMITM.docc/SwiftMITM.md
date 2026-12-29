@@ -15,6 +15,7 @@ The package owns interception mechanics. The embedding application owns authoriz
 ### Integration
 
 - <doc:GettingStarted>
+- <doc:HTTP3>
 - <doc:CertificateAuthorityAndTrust>
 - <doc:CaptureEvents>
 - <doc:LifecycleAndConcurrency>

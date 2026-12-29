@@ -6,6 +6,7 @@ Choose the guide for the task you are implementing. `SwiftMITM` owns transport, 
 |---|---|
 | Run a proxy against a temporary HTTPS origin | [Local lab](LocalLab.md) |
 | Integrate the package and manage listener lifecycle | [Getting started](../Sources/SwiftMITM.docc/GettingStarted.md) |
+| Observe HTTP/3 for one controlled origin on macOS 27 | [HTTP/3](../Sources/SwiftMITM.docc/HTTP3.md) |
 | Wire semantic inspection and load protobuf descriptors | [Embedding](Embedding.md) |
 | Understand the inspection console and supported protocols | [Inspection](Inspection.md) |
 | Pause/edit a request, replay it, or export HAR | [Active debugging](ActiveDebugging.md) |

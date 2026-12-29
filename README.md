@@ -9,6 +9,7 @@ SwiftMITM is an embeddable MITM engine for macOS developer tools and authorized 
 ## Features
 
 - HTTP/1.1 and HTTP/2 interception, ordinary HTTP proxying, HTTPS CONNECT, configured prior-knowledge HTTP/2, and trusted PROXY v2 ingress.
+- Experimental [HTTP/3 capture](Sources/SwiftMITM.docc/HTTP3.md) over QUIC for one origin on macOS 27 or later.
 - Streaming SSE, native gRPC, binary/text gRPC-Web, descriptor-based protobuf inspection, and gzip, deflate, and Brotli decoding.
 - WebSocket frame capture and fragmented-message inspection, including supported permessage-deflate negotiation and RFC 8441 transport.
 - Ordered HTTP rules, header edits, bounded body replacement, synthetic responses, destination mapping, breakpoints, delays, throttling, and resets.
@@ -58,7 +59,9 @@ Create a `CertificateAuthority`, supply a `CaptureEventSink`, configure `ProxySe
 
 Loopback binding, upstream certificate verification, and restricted internal destinations are defaults. Your host application controls authorization, CA-key persistence, client trust, and retained traffic. See the [security model](Sources/SwiftMITM.docc/SecurityModel.md).
 
-HTTP/3, QUIC, `h2c` upgrade, and ECH decryption are unsupported. HTTP controls do not edit CONNECT or upgrade handshakes. Certificate pinning can prevent interception; explicit pass-through preserves encrypted connectivity without decrypted capture.
+Use HTTP/3 only in an isolated lab. The listener cannot reject a mismatched server name before TLS key agreement. To capture HTTP/3 traffic, start `HTTP3ProxyServer` on loopback. Starting `ProxyServer` alone handles TCP only.
+
+`h2c` upgrade and ECH decryption are unsupported. HTTP controls do not edit CONNECT or upgrade handshakes. Certificate pinning can prevent interception. Explicit pass-through preserves encrypted connectivity without decrypted capture.
 
 If you use trusted PROXY v2 ingress, upgrade from 0.2.5 to 0.2.6 or later. Version 0.2.6 fixes TLS disconnects during HTTP/1.1 handoff with HTTP controls enabled and applies the shared stream limit to cleartext HTTP/1.1 requests.
 
