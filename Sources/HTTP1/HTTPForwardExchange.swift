@@ -3,14 +3,31 @@ import NIOCore
 import NIOHTTP1
 
 extension ExplicitHTTPProxyHandler {
+    enum Destination {
+        case forward(HTTPForwardTarget)
+        case connect(ConnectionTarget)
+
+        var forwardTarget: HTTPForwardTarget? {
+            guard case let .forward(target) = self else { return nil }
+            return target
+        }
+    }
+
+    struct ControlReservations: Sendable {
+        var request: HTTPControlWorkLifetime?
+        var response: HTTPControlWorkLifetime?
+        var breakpointEdit: HTTPControlWorkLifetime?
+    }
+
     final class Exchange {
         let id: UUID
         let head: HTTPRequestHead
-        var target: HTTPForwardTarget?
         let originalTarget: HTTPForwardTarget?
+        var destination: Destination
+        var target: HTTPForwardTarget? { destination.forwardTarget }
         var effectiveHead: HTTPRequestHead
         var controlSnapshot: HTTPControlConfiguration?
-        var controlReservation: HTTPControlByteReservation?
+        var controlReservations = ControlReservations()
         var admissionReservation: ResourceReservation?
         var controlReady = true
         var controlCollectingBody = false
@@ -18,7 +35,6 @@ extension ExplicitHTTPProxyHandler {
         var controlMaximumBody = 0
         var controlTask: Task<Void, Never>?
         var responseControlHead: HTTPResponseHead?
-        var responseControlReservation: HTTPControlByteReservation?
         var responseControlBody = Data()
         var responseControlMaximum = 0
         var responseControlCollecting = false
@@ -31,13 +47,9 @@ extension ExplicitHTTPProxyHandler {
         var responseFaultWriter: HTTPControlFaultWriter?
         var pendingByteCount = 0
         var upstreamHTTP2 = false
-        var controlAdmissionReservation: ResourceReservation?
-        var responseControlAdmissionReservation: ResourceReservation?
         var pendingBodyDecision: HTTPControlDecision?
         var pendingResponseBodyDecision: HTTPControlDecision?
         var syntheticDecision: HTTPControlDecision?
-        var breakpointEditReservation: HTTPControlByteReservation?
-        var breakpointEditAdmissionReservation: ResourceReservation?
         var effectiveRequestPublished = false
         var requestControlRuleIDs: [String] = []
         var requestOverridesNoTransform = false
@@ -62,12 +74,12 @@ extension ExplicitHTTPProxyHandler {
         var originKeepAlive: Bool?
         var responseConnectionTokens: Set<String> = []
 
-        init(id: UUID, head: HTTPRequestHead, target: HTTPForwardTarget?, bodyLimit: Int, requestKeepAlive: Bool) {
+        init(id: UUID, head: HTTPRequestHead, destination: Destination, bodyLimit: Int, requestKeepAlive: Bool) {
             self.id = id
             self.head = head
             effectiveHead = head
-            self.target = target
-            originalTarget = target
+            originalTarget = destination.forwardTarget
+            self.destination = destination
             self.requestKeepAlive = requestKeepAlive
             requestBody = CaptureBodyBuffer(limit: bodyLimit)
             responseBody = CaptureBodyBuffer(limit: bodyLimit)

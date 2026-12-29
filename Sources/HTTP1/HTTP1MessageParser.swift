@@ -5,18 +5,22 @@ enum HTTP1ParserMode: Sendable {
     case response
 }
 
-struct HTTP1RequestMetadata {
+struct HTTP1RequestMetadata: Equatable, Sendable {
     let method: String
     let webSocketUpgradeRequested: Bool
 }
 
 enum HTTP1ParserOutput: Equatable, Sendable {
-    case requestHead(method: String, path: String, headers: [HTTPHeaderField])
-    case responseHead(status: Int, headers: [HTTPHeaderField])
+    enum WebSocketUpgrade: Equatable, Sendable {
+        case none
+        case declined
+        case accepted
+    }
+
+    case requestHead(HTTP1RequestMetadata, path: String, headers: [HTTPHeaderField])
+    case responseHead(status: Int, headers: [HTTPHeaderField], upgrade: WebSocketUpgrade)
     case trailers([HTTPHeaderField])
     case messageComplete
-    case upgradeRequested
-    case upgraded
     case failed
 }
 

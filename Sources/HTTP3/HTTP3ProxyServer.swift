@@ -28,7 +28,10 @@ public final class HTTP3ProxyServer: Sendable {
         }
         let limits = try ResourceAdmissionConfiguration(
             maximumConnections: configuration.maximumConnections,
-            maximumStreams: min(16_384, configuration.maximumConnections * configuration.maximumRequestStreamsPerConnection),
+            maximumStreams: min(
+                ResourceAdmissionConfiguration.maximumSupportedStreams,
+                configuration.maximumConnections * configuration.maximumRequestStreamsPerConnection
+            ),
             maximumConnectionsPerDestination: configuration.maximumConnections,
             maximumRetainedBytes: configuration.maximumRetainedBytes
         )

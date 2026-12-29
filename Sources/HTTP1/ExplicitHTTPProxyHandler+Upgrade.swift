@@ -2,7 +2,7 @@ import NIOCore
 import NIOHTTP1
 
 extension ExplicitHTTPProxyHandler {
-    func establishCONNECT(_ exchange: Exchange) {
+    func establishCONNECT(_ exchange: Exchange, target: ConnectionTarget) {
         guard !stopped, let context, pendingExchangeCount == 1 else {
             reject(status: .badRequest, message: "CONNECT cannot follow pipelined requests")
             return
@@ -21,7 +21,7 @@ extension ExplicitHTTPProxyHandler {
             .whenComplete { result in
                 switch result {
                 case .success:
-                    self.onCONNECT(channel, exchange.head.uri)
+                    self.onCONNECT(channel, target)
                     if self.inputClosed {
                         channel.pipeline.fireUserInboundEventTriggered(ChannelEvent.inputClosed)
                     }

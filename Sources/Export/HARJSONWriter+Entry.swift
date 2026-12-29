@@ -6,20 +6,24 @@ extension HARJSONWriter {
         try await raw("{\"startedDateTime\":")
         try await string(ISO8601DateFormatter().string(from: entry.request.timestamp))
         try await raw(",\"time\":" + String(measured.total) + ",\"request\":")
-        try await request(entry, configuration: configuration)
+        let requestBodyIncluded = try await request(entry, configuration: configuration)
         try await raw(",\"response\":")
-        try await response(entry, configuration: configuration)
+        let responseBodyIncluded = try await response(entry, configuration: configuration)
         try await raw(",\"cache\":{},\"timings\":")
         try await timings(measured)
         try await raw(",\"_swiftmitm\":")
-        try await metadata(entry, configuration: configuration)
+        try await metadata(
+            entry,
+            requestBodyIncluded: requestBodyIncluded,
+            responseBodyIncluded: responseBodyIncluded
+        )
         try await raw("}")
     }
 
     private mutating func request(
         _ entry: HARExchange,
         configuration: HARExportConfiguration
-    ) async throws {
+    ) async throws -> Bool {
         let sourceURL = entry.request.scheme + "://" + entry.request.authority + entry.request.path
         guard let url = redactedURL(sourceURL, configuration: configuration), url.host != nil,
               url.scheme == "http" || url.scheme == "https",
@@ -36,8 +40,9 @@ extension HARJSONWriter {
         try await query(url.queryItems ?? [])
         try await raw(",\"headersSize\":-1,\"bodySize\":")
         try await raw(String(entry.requestBody?.observedByteCount ?? -1))
-        try await postData(entry.requestBody, configuration: configuration)
+        let included = try await postData(entry.requestBody, configuration: configuration)
         try await raw("}")
+        return included
     }
 
     private mutating func query(_ items: [URLQueryItem]) async throws {
@@ -58,24 +63,26 @@ extension HARJSONWriter {
     private mutating func postData(
         _ body: HARBody?,
         configuration: HARExportConfiguration
-    ) async throws {
-        guard include(body, configuration: configuration), let body else { return }
+    ) async throws -> Bool {
+        guard let body, include(body, configuration: configuration) else { return false }
         if try validText(body) {
             try await raw(",\"postData\":{\"mimeType\":")
             try await string(body.mimeType)
             try await raw(",\"text\":")
             try await quotedUTF8(body.bytes)
             try await raw("}")
-        } else if configuration.includeBinaryRequestExtension {
+        } else {
+            guard configuration.includeBinaryRequestExtension else { return false }
             try await raw(",\"_swiftmitmPostDataBase64\":")
             try await base64(body.bytes)
         }
+        return true
     }
 
     private mutating func response(
         _ entry: HARExchange,
         configuration: HARExportConfiguration
-    ) async throws {
+    ) async throws -> Bool {
         guard let contentBytes = entry.responseContentBytes else { throw HARExportError.missingContentSize }
         try await raw("{\"status\":" + String(entry.response.status))
         try await raw(",\"statusText\":\"\",\"httpVersion\":")
@@ -84,17 +91,18 @@ extension HARJSONWriter {
         let contentType = try await fields(entry.response.headers, configuration: configuration)
         try await raw(",\"content\":{\"size\":" + String(contentBytes) + ",\"mimeType\":")
         try await string(entry.responseBody?.mimeType ?? contentType ?? "")
-        try await content(entry.responseBody, configuration: configuration)
+        let included = try await content(entry.responseBody, configuration: configuration)
         try await raw("},\"redirectURL\":\"\",\"headersSize\":-1,\"bodySize\":")
         try await raw(String(entry.responseBody?.observedByteCount ?? -1))
         try await raw("}")
+        return included
     }
 
     private mutating func content(
         _ body: HARBody?,
         configuration: HARExportConfiguration
-    ) async throws {
-        guard include(body, configuration: configuration), let body else { return }
+    ) async throws -> Bool {
+        guard let body, include(body, configuration: configuration) else { return false }
         try await raw(",\"text\":")
         if try validText(body) {
             try await quotedUTF8(body.bytes)
@@ -102,6 +110,7 @@ extension HARJSONWriter {
             try await base64(body.bytes)
             try await raw(",\"encoding\":\"base64\"")
         }
+        return true
     }
 
     private mutating func timings(_ timings: HARExchangeTiming) async throws {
@@ -124,11 +133,9 @@ extension HARJSONWriter {
 
     private mutating func metadata(
         _ entry: HARExchange,
-        configuration: HARExportConfiguration
+        requestBodyIncluded: Bool,
+        responseBodyIncluded: Bool
     ) async throws {
-        let requestAllowed = include(entry.requestBody, configuration: configuration)
-        let requestText = requestAllowed ? try validText(entry.requestBody) : false
-        let requestIncluded = requestAllowed && (requestText || configuration.includeBinaryRequestExtension)
         try await raw("{\"requestID\":")
         try await string(entry.request.id.uuidString)
         try await raw(",\"representation\":")
@@ -138,9 +145,9 @@ extension HARJSONWriter {
         try await raw(",\"responseTruncated\":")
         try await raw(entry.responseBody?.truncated == true ? "true" : "false")
         try await raw(",\"requestBodyIncluded\":")
-        try await raw(requestIncluded ? "true" : "false")
+        try await raw(requestBodyIncluded ? "true" : "false")
         try await raw(",\"responseBodyIncluded\":")
-        try await raw(include(entry.responseBody, configuration: configuration) ? "true" : "false")
+        try await raw(responseBodyIncluded ? "true" : "false")
         try await raw(",\"losses\":")
         try await losses()
         try await raw("}")

@@ -36,11 +36,10 @@ final class ProxyTLSRuntime: Sendable {
         threadPool.start()
         do {
             let upstreamContexts = try await threadPool.runIfActive {
-                try Dictionary(uniqueKeysWithValues: supportedUpstreamOffers.map { offer in
-                    let configuration = try makeUpstreamConfiguration(
-                        upstreamPolicy: upstreamPolicy,
-                        applicationProtocols: offer.map(\.rawValue)
-                    )
+                let base = try makeUpstreamConfiguration(for: upstreamPolicy)
+                return try Dictionary(uniqueKeysWithValues: supportedUpstreamOffers.map { offer in
+                    var configuration = base
+                    configuration.applicationProtocols = offer.map(\.rawValue)
                     return (offer, try NIOSSLContext(configuration: configuration))
                 })
             }
@@ -94,17 +93,13 @@ final class ProxyTLSRuntime: Sendable {
         }
     }
 
-    static func makeUpstreamConfiguration(
-        upstreamPolicy: ProxyServer.UpstreamPolicy,
-        applicationProtocols: [String]
-    ) throws -> TLSConfiguration {
+    private static func makeUpstreamConfiguration(for policy: ProxyServer.UpstreamPolicy) throws -> TLSConfiguration {
         var configuration = TLSConfiguration.makeClientConfiguration()
-        configuration.applicationProtocols = applicationProtocols
-        if !upstreamPolicy.verifyCertificate {
+        if !policy.verifyCertificate {
             configuration.certificateVerification = .none
         }
-        if !upstreamPolicy.additionalTrustRootsPEM.isEmpty {
-            let certificates = try upstreamPolicy.additionalTrustRootsPEM.flatMap {
+        if !policy.additionalTrustRootsPEM.isEmpty {
+            let certificates = try policy.additionalTrustRootsPEM.flatMap {
                 try NIOSSLCertificate.fromPEMBytes(Array($0.utf8))
             }
             configuration.additionalTrustRoots = [.certificates(certificates)]

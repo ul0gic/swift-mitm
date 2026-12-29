@@ -17,7 +17,7 @@ extension ExplicitHTTPProxyHandler {
         let sink = controlEventSink
         let snapshot = exchange.controlSnapshot
         let admission = admission
-        let lifetime = controlWorkLifetime(exchange)
+        let reservations = exchange.controlReservations
         exchange.controlTask = Task {
             let result: Result<(HTTPControlDecision, HTTPControlWorkLifetime), any Error>
             do {
@@ -32,13 +32,12 @@ extension ExplicitHTTPProxyHandler {
                 result = .success((resolved, edit))
             } catch { result = .failure(error) }
             loop.execute {
-                withExtendedLifetime(lifetime) {
+                withExtendedLifetime(reservations) {
                     let handler = owner.value
                     guard !handler.stopped, let exchange = handler.exchange(requestID: requestID) else { return }
                     switch result {
                     case .success(let (resolved, edit)):
-                        exchange.breakpointEditReservation = edit.controls.first
-                        exchange.breakpointEditAdmissionReservation = edit.global.first
+                        exchange.controlReservations.breakpointEdit = edit
                         completion(handler, exchange, resolved)
                     case let .failure(error): handler.controlFailed(exchange, error: error)
                     }

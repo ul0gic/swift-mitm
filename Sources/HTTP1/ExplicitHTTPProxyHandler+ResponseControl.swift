@@ -12,16 +12,22 @@ extension ExplicitHTTPProxyHandler {
                 guard let runtime = controlRuntime else { throw HTTPControlError.cancelled }
                 let bytes = maximum + snapshot.limits.maximumBodyBytes
                     + snapshot.retainedBytes + message.retainedBytes + 65_536
-                exchange.responseControlReservation = try runtime.reserveTransportBytes(bytes)
-                exchange.responseControlAdmissionReservation = try admission?.acquire(.retainedBytes(bytes))
+                exchange.controlReservations.response = try HTTPControlWorkLifetime(
+                    bytes: bytes,
+                    runtime: runtime,
+                    admission: admission
+                )
                 exchange.responseControlHead = head
                 exchange.responseControlMaximum = maximum
                 exchange.responseControlCollecting = true
             case let .decision(decision):
                 if decision.faults.contains(where: { $0.direction == .response }), let runtime = controlRuntime {
                     let bytes = 65_536 + message.retainedBytes + snapshot.retainedBytes
-                    exchange.responseControlReservation = try runtime.reserveTransportBytes(bytes)
-                    exchange.responseControlAdmissionReservation = try admission?.acquire(.retainedBytes(bytes))
+                    exchange.controlReservations.response = try HTTPControlWorkLifetime(
+                        bytes: bytes,
+                        runtime: runtime,
+                        admission: admission
+                    )
                 }
                 applyControlledResponse(decision, exchange: exchange, head: head, message: message)
             }
@@ -77,8 +83,11 @@ extension ExplicitHTTPProxyHandler {
             do {
                 let maximum = min(exchange.controlSnapshot?.limits.maximumBodyBytes ?? 0, 65_536)
                 let bytes = message.retainedBytes + (exchange.controlSnapshot?.retainedBytes ?? 0) + 65_536
-                exchange.responseControlReservation = try runtime.reserveTransportBytes(bytes)
-                exchange.responseControlAdmissionReservation = try admission?.acquire(.retainedBytes(bytes))
+                exchange.controlReservations.response = try HTTPControlWorkLifetime(
+                    bytes: bytes,
+                    runtime: runtime,
+                    admission: admission
+                )
                 exchange.responseControlHead = head
                 exchange.responseControlMaximum = maximum
             } catch {

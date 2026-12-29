@@ -47,10 +47,7 @@ extension ProxyServer {
             ) { [self] context, accepted in
                 failureHandler.value.updateTarget(accepted.target.capturedTarget())
                 failureHandler.value.updateStage(.routing)
-                let passThrough = interceptionPolicy.allowsPassThrough(
-                    host: accepted.target.connectionHost,
-                    port: accepted.target.port
-                )
+                let passThrough = interceptionPolicy.allowsPassThrough(accepted.target)
                 let classifier = TransparentApplicationClassifier(
                     configuration: configuration,
                     stageObserver: stageObserver,
@@ -145,7 +142,7 @@ extension ProxyServer {
         failureHandler: NIOLoopBound<TransparentConnectionFailureHandler>
     ) -> EventLoopFuture<TransparentApplicationReadMode> {
         failureHandler.value.beginTLSSetup(
-            deadline: timeoutPolicy.tlsHandshakeDeadline.nioTimeAmount ?? .seconds(10),
+            deadline: timeoutPolicy.tlsHandshakeDeadlineTimeAmount,
             setupToken: setupToken
         )
         return connectInspectedTLS(
@@ -358,7 +355,7 @@ extension ProxyServer {
         }
         return enforceSetupDeadline(
             connect,
-            timeout: timeoutPolicy.upstreamConnectDeadline.nioTimeAmount ?? .seconds(10),
+            timeout: timeoutPolicy.upstreamConnectDeadlineTimeAmount,
             setupToken: setupToken
         ) { $0.close() }
             .flatMap { [self] channel in

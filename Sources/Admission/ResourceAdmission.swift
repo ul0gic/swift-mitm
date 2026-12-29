@@ -6,6 +6,8 @@ public enum ResourceAdmissionError: Error, Sendable {
 }
 
 public struct ResourceAdmissionConfiguration: Sendable {
+    static let maximumSupportedStreams = 16_384
+
     public let maximumConnections: Int
     public let maximumStreams: Int
     public let maximumConnectionsPerDestination: Int
@@ -20,7 +22,7 @@ public struct ResourceAdmissionConfiguration: Sendable {
         maximumReplayAttempts: Int = 8
     ) throws {
         guard (1...4096).contains(maximumConnections),
-              (1...16_384).contains(maximumStreams),
+              (1...Self.maximumSupportedStreams).contains(maximumStreams),
               (1...1024).contains(maximumConnectionsPerDestination),
               (1...1_073_741_824).contains(maximumRetainedBytes),
               (1...64).contains(maximumReplayAttempts) else {

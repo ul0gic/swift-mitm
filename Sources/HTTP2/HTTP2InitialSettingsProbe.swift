@@ -141,12 +141,6 @@ struct HTTP2InitialSettingsProbe {
     }
 }
 
-struct HTTP2InitialSettingsProbeBoundary {
-    static let deadline = TimeAmount.seconds(5)
-
-    var probe = HTTP2InitialSettingsProbe()
-}
-
 final class HTTP2InitialSettingsProbeHandler: ChannelInboundHandler, RemovableChannelHandler {
     typealias InboundIn = ByteBuffer
     typealias InboundOut = ByteBuffer
@@ -159,7 +153,7 @@ final class HTTP2InitialSettingsProbeHandler: ChannelInboundHandler, RemovableCh
     private var deadlineTask: Scheduled<Void>?
     private var completed = false
 
-    init(eventLoop: EventLoop, deadline: TimeAmount = HTTP2InitialSettingsProbeBoundary.deadline) {
+    init(eventLoop: EventLoop, deadline: TimeAmount) {
         capabilityPromise = eventLoop.makePromise()
         capability = capabilityPromise.futureResult
         self.deadline = deadline

@@ -44,15 +44,23 @@ extension ProxyServer {
         let decision = try await controls?.requestDecision()
         let replacementReservation = try replayReplacementReservation(decision)
         defer { replacementReservation?.release() }
-        let effective = try original.applying(decision, to: request)
-        guard effective.body.count <= replayCoordinator.configuration.maximumBodyBytes else {
-            throw ReplayError.bodyLimit
+        let effective: ReplayRequest
+        let prepared: ReplayPreparedRequest
+        if let decision {
+            effective = try original.applying(decision, to: request)
+            guard effective.body.count <= replayCoordinator.configuration.maximumBodyBytes else {
+                throw ReplayError.bodyLimit
+            }
+            prepared = try ReplayPreparedRequest(effective)
+        } else {
+            effective = request
+            prepared = original
         }
         let invocation = ReplayInvocation(
             source: request,
             effective: effective,
             original: original,
-            prepared: try ReplayPreparedRequest(effective),
+            prepared: prepared,
             identity: identity,
             controls: controls,
             requestFault: try decision?.selectedFault(direction: .request),

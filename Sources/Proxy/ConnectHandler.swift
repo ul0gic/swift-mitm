@@ -5,15 +5,15 @@ final class ConnectHandler: ChannelInboundHandler, RemovableChannelHandler {
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart
 
-    private let onEstablished: @Sendable (Channel, String) -> Void
+    private let onEstablished: @Sendable (Channel, ConnectionTarget) -> Void
     private let onRejected: @Sendable (CapturedConnectionFailureReason, ConnectionFailureCode) -> Void
-    private var authority: String?
+    private var target: ConnectionTarget?
     private var terminal = false
     private var inputClosed = false
 
     init(
         onRejected: @escaping @Sendable (CapturedConnectionFailureReason, ConnectionFailureCode) -> Void = { _, _ in },
-        onEstablished: @escaping @Sendable (Channel, String) -> Void
+        onEstablished: @escaping @Sendable (Channel, ConnectionTarget) -> Void
     ) {
         self.onEstablished = onEstablished
         self.onRejected = onRejected
@@ -28,20 +28,20 @@ final class ConnectHandler: ChannelInboundHandler, RemovableChannelHandler {
                 respond(context: context, status: .methodNotAllowed)
                 return
             }
-            authority = head.uri
+            target = ConnectionTarget(explicitConnectAuthority: head.uri)
         case .body:
             break
         case .end:
-            guard let authority, Self.isValidAuthority(authority) else {
+            guard let target else {
                 onRejected(.destinationUnavailable, .destinationUnavailable)
                 respond(context: context, status: .badRequest)
                 return
             }
-            establishTunnel(context: context, authority: authority)
+            establishTunnel(context: context, target: target)
         }
     }
 
-    private func establishTunnel(context: ChannelHandlerContext, authority: String) {
+    private func establishTunnel(context: ChannelHandlerContext, target: ConnectionTarget) {
         terminal = true
         let head = HTTPResponseHead(
             version: .http1_1,
@@ -59,7 +59,7 @@ final class ConnectHandler: ChannelInboundHandler, RemovableChannelHandler {
             .whenComplete { result in
                 switch result {
                 case .success:
-                    onEstablished(channel, authority)
+                    onEstablished(channel, target)
                     if owner.value.inputClosed {
                         channel.pipeline.fireUserInboundEventTriggered(ChannelEvent.inputClosed)
                     }
@@ -102,9 +102,5 @@ final class ConnectHandler: ChannelInboundHandler, RemovableChannelHandler {
         } else {
             context.fireUserInboundEventTriggered(event)
         }
-    }
-
-    static func isValidAuthority(_ authority: String) -> Bool {
-        ConnectionTarget(explicitConnectAuthority: authority) != nil
     }
 }

@@ -142,7 +142,7 @@ extension ProxyServer {
         let settingsProbe = NIOLoopBound(
             HTTP2InitialSettingsProbeHandler(
                 eventLoop: upstream.channel.eventLoop,
-                deadline: timeoutPolicy.http2InitialSettingsDeadline.nioTimeAmount ?? .seconds(5)
+                deadline: timeoutPolicy.http2InitialSettingsDeadlineTimeAmount
             ),
             eventLoop: upstream.channel.eventLoop
         )

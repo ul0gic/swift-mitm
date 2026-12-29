@@ -74,7 +74,7 @@ extension ProxyServer {
         )
         return enforceSetupDeadline(
             connect,
-            timeout: timeoutPolicy.upstreamConnectDeadline.nioTimeAmount ?? .seconds(10),
+            timeout: timeoutPolicy.upstreamConnectDeadlineTimeAmount,
             setupToken: setupToken
         ) { $0.close() }
             .flatMap { [self] channel in
@@ -105,9 +105,6 @@ extension ProxyServer {
         guard !setupToken.isCancelled else {
             return channel.close().flatMapThrowing { throw ProxyConnectionError.serverStopping }
         }
-        setupToken.onCancellation(on: channel.eventLoop) {
-            channel.close(promise: nil)
-        }
         failureHandler?.value.updateStage(.upstreamTLS)
         let negotiation = negotiateUpstreamTLS(
             on: channel,
@@ -117,7 +114,7 @@ extension ProxyServer {
         )
         return enforceSetupDeadline(
             negotiation,
-            timeout: timeoutPolicy.tlsHandshakeDeadline.nioTimeAmount ?? .seconds(10),
+            timeout: timeoutPolicy.tlsHandshakeDeadlineTimeAmount,
             setupToken: setupToken
         ) { $0.connection.channel.close() }
     }
