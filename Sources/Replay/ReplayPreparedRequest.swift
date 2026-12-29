@@ -22,8 +22,7 @@ struct ReplayPreparedRequest: Sendable {
         )
     }
 
-    func applying(_ decision: HTTPControlDecision?, to request: ReplayRequest) throws -> ReplayRequest {
-        guard let decision else { return request }
+    func applying(_ decision: HTTPControlDecision, to request: ReplayRequest) throws -> ReplayRequest {
         var destination = request.destination
         var body = request.body
         var policy = request.credentialPolicy

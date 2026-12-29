@@ -5,7 +5,6 @@ import NIOHTTP2
 import NIOSSL
 import NIOTLS
 import os
-import SwiftMITMHTTP1Codec
 
 private let alpnLog = Logger(subsystem: "SwiftMITM", category: "ProxyALPN")
 
@@ -143,7 +142,7 @@ extension ProxyServer {
         let settingsProbe = NIOLoopBound(
             HTTP2InitialSettingsProbeHandler(
                 eventLoop: upstream.channel.eventLoop,
-                deadline: timeoutPolicy.http2InitialSettingsDeadline.nioTimeAmount ?? .seconds(5)
+                deadline: timeoutPolicy.http2InitialSettingsDeadlineTimeAmount
             ),
             eventLoop: upstream.channel.eventLoop
         )
@@ -297,17 +296,16 @@ extension ProxyServer {
         connectionID: UUID
     ) -> EventLoopFuture<Void> {
         inbound.eventLoop.makeCompletedFuture {
-            guard let destination = HTTPForwardTarget(scheme: "https", connectionTarget: target, requestTarget: "/") else {
+            guard let destination = HTTPForwardTarget(
+                scheme: "https",
+                connectionTarget: target,
+                requestTarget: "/"
+            ) else {
                 throw HTTPControlError.invalidConfiguration
             }
-            var configuration = BytePreservingHTTPResponseEncoder.Configuration()
-            configuration.automaticallySetFramingHeaders = false
-            let encoder = BytePreservingHTTPResponseEncoder(configuration: configuration)
+            let encoder = BytePreservingHTTPResponseEncoder()
             try inbound.pipeline.syncOperations.addHandler(encoder)
-            let decoder = ByteToMessageHandler(BytePreservingHTTPRequestDecoder(
-                leftOverBytesStrategy: .forwardBytes,
-                responseEncoder: encoder
-            ))
+            let decoder = ByteToMessageHandler(BytePreservingHTTPRequestDecoder(responseEncoder: encoder))
             try inbound.pipeline.syncOperations.addHandler(decoder)
             var options = HTTPForwardOptions()
             options.correlationPolicy = correlationPolicy

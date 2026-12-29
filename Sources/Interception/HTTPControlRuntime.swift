@@ -66,7 +66,7 @@ public actor HTTPControlRuntime {
         let requestID: UUID
         let phase: HTTPControlPhase
         let bytes: Int
-        let globalReservations: [ResourceReservation]
+        let globalReservation: ResourceReservation?
         let timer: Task<Void, Never>
         let completion: HTTPBreakpointCompletion
     }
@@ -75,7 +75,7 @@ public actor HTTPControlRuntime {
         let requestID: UUID
         let breakpointID: UUID?
         let bytes: Int
-        let globalReservations: [ResourceReservation]
+        let globalReservation: ResourceReservation?
         let task: Task<Void, Never>
         let timer: Task<Void, Never>
         var waiter: CheckedContinuation<HTTPControlDecision, any Error>?
@@ -84,7 +84,7 @@ public actor HTTPControlRuntime {
     private struct ByteReservation {
         let requestID: UUID
         let bytes: Int
-        let global: [ResourceReservation]
+        let global: ResourceReservation?
     }
 
     private var configuration: HTTPControlConfiguration
@@ -196,22 +196,15 @@ public actor HTTPControlRuntime {
         try budget.charge(bytes)
     }
 
-    private func reserveGlobalBytes(_ bytes: Int) throws -> [ResourceReservation] {
-        var committed = false
-        defer {
-            if !committed {
-                budget.release(bytes)
-            }
-        }
+    private func reserveGlobalBytes(_ bytes: Int) throws -> ResourceReservation? {
         do {
-            let reservations = try HTTPControlWorkLifetime.reserveAdmission(
-                bytes,
-                admission: admissionController
-            )
-            committed = true
-            return reservations
-        } catch ResourceAdmissionError.capacityExceeded {
-            throw HTTPControlError.capacityExceeded
+            return try admissionController?.acquire(.retainedBytes(bytes))
+        } catch {
+            budget.release(bytes)
+            if case ResourceAdmissionError.capacityExceeded = error {
+                throw HTTPControlError.capacityExceeded
+            }
+            throw error
         }
     }
 
@@ -258,7 +251,7 @@ public actor HTTPControlRuntime {
             requestID: original.requestID,
             phase: original.phase,
             bytes: bytes,
-            globalReservations: global,
+            globalReservation: global,
             timer: timer,
             completion: completion
         )
@@ -321,7 +314,7 @@ public actor HTTPControlRuntime {
                     requestID: message.requestID,
                     breakpointID: owningBreakpointID,
                     bytes: bytes,
-                    globalReservations: global,
+                    globalReservation: global,
                     task: task,
                     timer: timer,
                     waiter: continuation

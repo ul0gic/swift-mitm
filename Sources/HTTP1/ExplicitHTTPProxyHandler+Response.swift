@@ -216,12 +216,7 @@ extension ExplicitHTTPProxyHandler {
             return
         }
         queue[first] = nil
-        exchange.controlReservation = nil
-        exchange.responseControlReservation = nil
-        exchange.controlAdmissionReservation = nil
-        exchange.responseControlAdmissionReservation = nil
-        exchange.breakpointEditReservation = nil
-        exchange.breakpointEditAdmissionReservation = nil
+        exchange.controlReservations = ControlReservations()
         exchange.requestFaultWriter?.cancel()
         exchange.responseFaultWriter?.cancel()
         exchange.admissionReservation?.release()
@@ -314,12 +309,7 @@ extension ExplicitHTTPProxyHandler {
                 retainControlBytesUntilClosed(upstream, exchange: exchange)
             }
             exchange.controlTask?.cancel()
-            exchange.controlReservation = nil
-            exchange.responseControlReservation = nil
-            exchange.controlAdmissionReservation = nil
-            exchange.responseControlAdmissionReservation = nil
-            exchange.breakpointEditReservation = nil
-            exchange.breakpointEditAdmissionReservation = nil
+            exchange.controlReservations = ControlReservations()
             exchange.requestFaultWriter?.cancel()
             exchange.responseFaultWriter?.cancel()
             exchange.admissionReservation?.release()

@@ -1,11 +1,6 @@
 public struct HTTPControlWorkLifetime: Sendable {
-    let controls: [HTTPControlByteReservation]
-    let global: [ResourceReservation]
-
-    init(controls: [HTTPControlByteReservation], global: [ResourceReservation]) {
-        self.controls = controls
-        self.global = global
-    }
+    private let control: HTTPControlByteReservation?
+    private let global: ResourceReservation?
 
     public init(
         decision: HTTPControlDecision,
@@ -33,31 +28,17 @@ public struct HTTPControlWorkLifetime: Sendable {
         )
     }
 
-    private init(
+    init(
         bytes: Int,
         runtime: HTTPControlRuntime,
         admission: ResourceAdmissionController?
     ) throws {
         guard bytes > 0 else {
-            controls = []
-            global = []
+            control = nil
+            global = nil
             return
         }
-        let control = try runtime.reserveTransportBytes(bytes)
-        do {
-            global = try Self.reserveAdmission(bytes, admission: admission)
-            controls = [control]
-        } catch {
-            control.release()
-            throw error
-        }
-    }
-
-    static func reserveAdmission(
-        _ bytes: Int,
-        admission: ResourceAdmissionController?
-    ) throws -> [ResourceReservation] {
-        guard let admission else { return [] }
-        return [try admission.acquire(.retainedBytes(bytes))]
+        control = try runtime.reserveTransportBytes(bytes)
+        global = try admission?.acquire(.retainedBytes(bytes))
     }
 }

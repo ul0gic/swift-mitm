@@ -1,5 +1,4 @@
 import NIOCore
-import SwiftMITMHTTP1Codec
 
 extension ExplicitHTTPProxyHandler {
     func reuseKey(_ exchange: Exchange) -> HTTP1ReuseKey? {

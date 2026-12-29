@@ -42,7 +42,7 @@ extension ExplicitHTTPProxyHandler {
     }
 
     func prepareControlledRequest(_ exchange: Exchange) -> Bool {
-        guard let runtime = controlRuntime, exchange.head.method != .CONNECT else { return true }
+        guard let runtime = controlRuntime, let target = exchange.target else { return true }
         let snapshot = runtime.configurationSnapshot
         guard !snapshot.rules.isEmpty else { return true }
         exchange.controlSnapshot = snapshot
@@ -61,11 +61,12 @@ extension ExplicitHTTPProxyHandler {
                     exchange.controlMaximumBody = min(snapshot.limits.maximumBodyBytes, 65_536)
                 }
             }
-            exchange.controlReservation = try runtime.reserveTransportBytes(reservationBytes)
-            exchange.controlAdmissionReservation = try admission?.acquire(.retainedBytes(reservationBytes))
-            if let target = exchange.target {
-                captureRequestHead(exchange, target: target.connectionTarget.capturedTarget())
-            }
+            exchange.controlReservations.request = try HTTPControlWorkLifetime(
+                bytes: reservationBytes,
+                runtime: runtime,
+                admission: admission
+            )
+            captureRequestHead(exchange, target: target.connectionTarget.capturedTarget())
             switch headResult {
             case .needsBody: context?.read()
             case let .decision(decision): applyControlledRequest(decision, exchange: exchange, message: message)
@@ -155,7 +156,7 @@ extension ExplicitHTTPProxyHandler {
                 controlFailed(exchange, error: HTTPControlError.unsupportedEdit)
                 return false
             }
-            exchange.target = target
+            exchange.destination = .forward(target)
         case .respond:
             let headers = exchange.target.map { Self.fields(originHead(exchange, target: $0).headers) }
                 ?? decision.headers
@@ -209,25 +210,10 @@ extension ExplicitHTTPProxyHandler {
         )))
     }
 
-    func controlWorkLifetime(_ exchange: Exchange) -> HTTPControlWorkLifetime {
-        HTTPControlWorkLifetime(
-            controls: [
-                exchange.controlReservation,
-                exchange.responseControlReservation,
-                exchange.breakpointEditReservation
-            ].compactMap(\.self),
-            global: [
-                exchange.controlAdmissionReservation,
-                exchange.responseControlAdmissionReservation,
-                exchange.breakpointEditAdmissionReservation
-            ].compactMap(\.self)
-        )
-    }
-
     func retainControlBytesUntilClosed(_ channel: Channel, exchange: Exchange) {
         guard exchange.controlSnapshot != nil else { return }
-        let lifetime = controlWorkLifetime(exchange)
-        channel.closeFuture.whenComplete { _ in withExtendedLifetime(lifetime) {} }
+        let reservations = exchange.controlReservations
+        channel.closeFuture.whenComplete { _ in withExtendedLifetime(reservations) {} }
     }
 
     func validateControlledDecision(

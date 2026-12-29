@@ -38,9 +38,12 @@ extension HTTP1MessageParser {
             fail(emit: emit)
             return
         }
-        emit(.requestHead(method: String(parts[0]), path: String(parts[1]), headers: headers))
-        if Self.isWebSocketUpgrade(headers) {
-            emit(.upgradeRequested)
+        let request = HTTP1RequestMetadata(
+            method: String(parts[0]),
+            webSocketUpgradeRequested: Self.isWebSocketUpgrade(headers)
+        )
+        emit(.requestHead(request, path: String(parts[1]), headers: headers))
+        if request.webSocketUpgradeRequested {
             resetForNextMessage()
             return
         }
@@ -60,13 +63,13 @@ extension HTTP1MessageParser {
         }
         let request = requestProvider()
         if (100..<200).contains(status), status != 101 {
-            emit(.responseHead(status: status, headers: headers))
+            emit(.responseHead(status: status, headers: headers, upgrade: .none))
             resetForNextMessage()
             return
         }
-        if status == 101, request?.webSocketUpgradeRequested == true, Self.isWebSocketUpgrade(headers) {
-            emit(.responseHead(status: status, headers: headers))
-            emit(.upgraded)
+        let requested = request?.webSocketUpgradeRequested == true
+        if status == 101, requested, Self.isWebSocketUpgrade(headers) {
+            emit(.responseHead(status: status, headers: headers, upgrade: .accepted))
             phase = .tunnel
             return
         }
@@ -74,7 +77,7 @@ extension HTTP1MessageParser {
             fail(emit: emit)
             return
         }
-        emit(.responseHead(status: status, headers: headers))
+        emit(.responseHead(status: status, headers: headers, upgrade: requested ? .declined : .none))
         enterBody(framing: framing, emit: emit)
     }
 }

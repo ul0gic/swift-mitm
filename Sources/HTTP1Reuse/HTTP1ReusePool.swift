@@ -60,31 +60,33 @@ final class HTTP1ReusePool: Sendable {
     @discardableResult
     func put(channel: Channel, key: HTTP1ReuseKey, completedExchanges: Int) -> Bool {
         guard channel.isActive, completedExchanges < policy.maximumExchanges else { return false }
+        let downstreamID = key.downstreamID
         let entry = Entry(id: UUID(), key: key, channel: channel, completedExchanges: completedExchanges, expiry: nil)
         let inserted = entries.withLockedValue { entries in
-            guard entries[key.downstreamID] == nil, entries.count < policy.maximumIdleConnections else { return false }
-            entries[key.downstreamID] = entry
+            guard entries[downstreamID] == nil, entries.count < policy.maximumIdleConnections else { return false }
+            entries[downstreamID] = entry
             return true
         }
         guard inserted else { return false }
         let entryID = entry.id
         let expiry = channel.eventLoop.scheduleTask(in: .seconds(Int64(policy.idleTimeoutSeconds))) { [weak self] in
-            if let self {
-                self.expire(downstreamID: key.downstreamID, entryID: entryID)
-            }
+            guard let self else { return }
+            self.expire(downstreamID: downstreamID, entryID: entryID)
         }
         let retained = entries.withLockedValue { entries in
-            guard var current = entries[key.downstreamID], current.id == entryID else { return false }
+            guard var current = entries[downstreamID], current.id == entryID else { return false }
             current.expiry = expiry
-            entries[key.downstreamID] = current
+            entries[downstreamID] = current
             return true
         }
         if !retained {
             expiry.cancel()
         }
-        channel.closeFuture.whenComplete { [weak self] _ in
-            expiry.cancel()
-            self?.forget(downstreamID: key.downstreamID, entryID: entryID)
+        if completedExchanges == 1 {
+            channel.closeFuture.whenComplete { [weak self, weak channel] _ in
+                guard let channel else { return }
+                self?.forget(downstreamID: downstreamID, channel: channel)
+            }
         }
         return true
     }
@@ -105,12 +107,12 @@ final class HTTP1ReusePool: Sendable {
         for channel in channels { channel.close(promise: nil) }
     }
 
-    private func forget(downstreamID: UUID, entryID: UUID) {
-        entries.withLockedValue { entries in
-            if entries[downstreamID]?.id == entryID {
-                entries.removeValue(forKey: downstreamID)
-            }
+    private func forget(downstreamID: UUID, channel: Channel) {
+        let entry = entries.withLockedValue { entries -> Entry? in
+            guard entries[downstreamID]?.channel === channel else { return nil }
+            return entries.removeValue(forKey: downstreamID)
         }
+        entry?.expiry?.cancel()
     }
 
     private func expire(downstreamID: UUID, entryID: UUID) {

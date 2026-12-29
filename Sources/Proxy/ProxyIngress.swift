@@ -50,11 +50,8 @@ public struct ProxyInterceptionPolicy: Sendable {
         passThroughAuthorities = authorities.sorted()
     }
 
-    func allowsPassThrough(host: String, port: Int) -> Bool {
-        guard let target = ConnectionTarget(host: host, port: port, ingressProvenance: .explicitConnect) else {
-            return false
-        }
-        return authorities.contains(target.logicalAuthority)
+    func allowsPassThrough(_ target: ConnectionTarget) -> Bool {
+        authorities.contains(target.logicalAuthority)
     }
 }
 
@@ -166,6 +163,8 @@ public struct TrustedProxyV2Ingress: Sendable {
     public let proxyHeaderDeadline: Duration
     public let classificationMaximumBytes: Int
     public let classificationDeadline: Duration
+    let proxyHeaderDeadlineTimeAmount: TimeAmount
+    let classificationDeadlineTimeAmount: TimeAmount
 
     public init?(
         trustedPeers: TrustedPeerPolicy,
@@ -176,8 +175,8 @@ public struct TrustedProxyV2Ingress: Sendable {
     ) {
         guard (16...(16 + Int(UInt16.max))).contains(proxyHeaderMaximumBytes),
               (1...Self.defaultClassificationMaximumBytes).contains(classificationMaximumBytes),
-              proxyHeaderDeadline.nioTimeAmount != nil,
-              classificationDeadline.nioTimeAmount != nil else {
+              let proxyHeaderDeadlineTimeAmount = proxyHeaderDeadline.nioTimeAmount,
+              let classificationDeadlineTimeAmount = classificationDeadline.nioTimeAmount else {
             return nil
         }
         self.trustedPeers = trustedPeers
@@ -185,14 +184,8 @@ public struct TrustedProxyV2Ingress: Sendable {
         self.proxyHeaderDeadline = proxyHeaderDeadline
         self.classificationMaximumBytes = classificationMaximumBytes
         self.classificationDeadline = classificationDeadline
-    }
-
-    var proxyHeaderDeadlineTimeAmount: TimeAmount {
-        proxyHeaderDeadline.nioTimeAmount ?? .nanoseconds(1)
-    }
-
-    var classificationDeadlineTimeAmount: TimeAmount {
-        classificationDeadline.nioTimeAmount ?? .nanoseconds(1)
+        self.proxyHeaderDeadlineTimeAmount = proxyHeaderDeadlineTimeAmount
+        self.classificationDeadlineTimeAmount = classificationDeadlineTimeAmount
     }
 }
 
@@ -204,42 +197,37 @@ public struct ProxyTimeoutPolicy: Sendable {
     public let upstreamConnectDeadline: Duration
     public let tlsHandshakeDeadline: Duration
     public let http2InitialSettingsDeadline: Duration
+    let upstreamConnectDeadlineTimeAmount: TimeAmount
+    let tlsHandshakeDeadlineTimeAmount: TimeAmount
+    let http2InitialSettingsDeadlineTimeAmount: TimeAmount
 
-    public static let `default` = ProxyTimeoutPolicy(
-        upstreamConnectDeadline: defaultUpstreamConnectDeadline,
-        tlsHandshakeDeadline: defaultTLSHandshakeDeadline,
-        http2InitialSettingsDeadline: defaultHTTP2InitialSettingsDeadline,
-        validated: ()
-    )
+    public static let `default`: ProxyTimeoutPolicy = {
+        guard let policy = ProxyTimeoutPolicy() else {
+            preconditionFailure("Invalid default proxy deadlines")
+        }
+        return policy
+    }()
 
     public init?(
         upstreamConnectDeadline: Duration = defaultUpstreamConnectDeadline,
         tlsHandshakeDeadline: Duration = defaultTLSHandshakeDeadline,
         http2InitialSettingsDeadline: Duration = defaultHTTP2InitialSettingsDeadline
     ) {
-        guard upstreamConnectDeadline.nioTimeAmount != nil,
-              tlsHandshakeDeadline.nioTimeAmount != nil,
-              http2InitialSettingsDeadline.nioTimeAmount != nil else {
+        guard let upstreamConnectDeadlineTimeAmount = upstreamConnectDeadline.nioTimeAmount,
+              let tlsHandshakeDeadlineTimeAmount = tlsHandshakeDeadline.nioTimeAmount,
+              let http2InitialSettingsDeadlineTimeAmount = http2InitialSettingsDeadline.nioTimeAmount else {
             return nil
         }
         self.upstreamConnectDeadline = upstreamConnectDeadline
         self.tlsHandshakeDeadline = tlsHandshakeDeadline
         self.http2InitialSettingsDeadline = http2InitialSettingsDeadline
-    }
-
-    private init(
-        upstreamConnectDeadline: Duration,
-        tlsHandshakeDeadline: Duration,
-        http2InitialSettingsDeadline: Duration,
-        validated _: Void
-    ) {
-        self.upstreamConnectDeadline = upstreamConnectDeadline
-        self.tlsHandshakeDeadline = tlsHandshakeDeadline
-        self.http2InitialSettingsDeadline = http2InitialSettingsDeadline
+        self.upstreamConnectDeadlineTimeAmount = upstreamConnectDeadlineTimeAmount
+        self.tlsHandshakeDeadlineTimeAmount = tlsHandshakeDeadlineTimeAmount
+        self.http2InitialSettingsDeadlineTimeAmount = http2InitialSettingsDeadlineTimeAmount
     }
 }
 
-extension Duration {
+private extension Duration {
     var nioTimeAmount: TimeAmount? {
         let durationComponents = components
         guard durationComponents.seconds >= 0, durationComponents.attoseconds >= 0 else { return nil }
@@ -256,12 +244,14 @@ extension Duration {
 
 public struct HTTP2PriorKnowledgeIngress: Sendable {
     public let authority: String
+    let target: ConnectionTarget
 
     public init?(authority: String) {
         guard let target = ConnectionTarget(
             explicitConnectAuthority: authority,
             ingressProvenance: .priorKnowledgeHTTP2
         ) else { return nil }
+        self.target = target
         self.authority = target.logicalAuthority
     }
 }

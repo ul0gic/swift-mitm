@@ -1,30 +1,44 @@
 # ``SwiftMITM``
 
-Embed an authorized explicit or trusted-transparent interception proxy with verified upstream connections, bounded capture, and explicit lifecycle ownership.
+Capture HTTP traffic in a macOS app with a TCP or QUIC listener.
 
 ## Overview
 
-SwiftMITM accepts explicit HTTP `CONNECT` tunnels by default. Select `.explicitHTTP` to forward ordinary HTTP requests as well, or `.priorKnowledgeHTTP2` for a configured HTTP/2 destination. Trusted PROXY v2 ingress checks the forwarder's TCP peer address before accepting its destination metadata. The transparent classifier captures supported protocols and can forward other traffic as opaque TCP. See <doc:SecurityModel>.
+Use ``ProxyServer`` for HTTP/1.1 and HTTP/2. It accepts HTTP `CONNECT` by default. See <doc:GettingStarted> for other TCP modes.
 
-The package owns interception mechanics. The embedding application owns authorization, CA persistence, trust installation and removal, client proxy configuration, transparent forwarding, listener access control, event storage, redaction, filtering, and presentation.
+On macOS 27 or later, use ``HTTP3ProxyServer`` for one HTTPS origin over QUIC. This experimental listener has its own event stream. See <doc:HTTP3>.
 
-> Important: Use SwiftMITM only for traffic and systems you own or are explicitly authorized to inspect. Treat CA private keys and captured traffic as sensitive data.
+> Important: Inspect only traffic you own or have permission to test. Protect CA private keys and captures. Your app manages trust, routing, listener access and storage.
 
 ## Topics
 
 ### Integration
 
 - <doc:GettingStarted>
+- <doc:Migration>
 - <doc:CertificateAuthorityAndTrust>
 - <doc:CaptureEvents>
 - <doc:LifecycleAndConcurrency>
 - <doc:SecurityModel>
 
-### Proxy
+### HTTP/3 over QUIC
+
+- <doc:HTTP3>
+- <doc:HTTP3Limits>
+- ``HTTP3ProxyServer``
+- ``HTTP3FixedRoute``
+- ``HTTP3Configuration``
+- ``HTTP3TrustRoots``
+- ``HTTP3Event``
+- ``HTTP3Field``
+- ``HTTP3ProxyError``
+
+### TCP proxy
 
 - ``ProxyServer``
 - ``ProxyServer/UpstreamPolicy``
 - ``ProxyIngress``
+- ``HTTP2PriorKnowledgeIngress``
 - ``HTTP1CorrelationPolicy``
 - ``ProxyInterceptionPolicy``
 - ``TrustedPeerPolicy``
@@ -61,7 +75,6 @@ The package owns interception mechanics. The embedding application owns authoriz
 - ``HTTPProtocolVersion``
 - ``WebSocketDirection``
 - ``WebSocketOpcode``
-
 
 ### HTTP controls
 

@@ -1,6 +1,6 @@
 # Lifecycle and Concurrency
 
-Choose event-loop ownership once, serialize lifecycle operations, and await shutdown before releasing application resources.
+Manage TCP listener ownership and shutdown with ``ProxyServer``. For the separate QUIC listener, see <doc:HTTP3>.
 
 ## Overview
 
@@ -10,10 +10,10 @@ Choose event-loop ownership once, serialize lifecycle operations, and await shut
 
 | Construction | Stop behavior | Restart behavior |
 | --- | --- | --- |
-| No `group` supplied | `stop()` closes the listener and tunnels, stops the TLS runtime, and shuts down the package-owned group. | The instance is terminal after `stop()`; create another proxy. |
+| No `group` supplied | `stop()` closes the listener and tunnels, stops the TLS runtime, and shuts down the package-owned group. | Create a new instance after `stop()`. |
 | Consumer supplies `group` | `stop()` closes only SwiftMITM listener, tunnel, and TLS resources. The group remains running and consumer-owned. | The same proxy can start again after `stop()` completes. |
 
-Calling `stop()` before the first `start()` is also an ownership decision: it is a no-op for an injected group, while it shuts down a package-owned group and makes that proxy terminal. Repeated sequential `stop()` calls succeed.
+Before the first `start()`, `stop()` leaves an injected group alone. It shuts down a package-owned group and makes that proxy terminal. Repeated sequential `stop()` calls succeed.
 
 ### Lifecycle transitions
 
@@ -23,11 +23,11 @@ Calling `stop()` before the first `start()` is also an ownership decision: it is
 - Restarting an instance whose package-owned group was shut down throws ``ProxyServerError/eventLoopGroupShutdown``.
 - A non-loopback listener without explicit opt-in throws ``ProxyServerError/nonLoopbackBindRejected(_:)``.
 
-Serialize lifecycle calls in the embedding application even though conflicting transitions fail deterministically. Keep one clear owner responsible for session start and stop.
+Give one owner responsibility for starting and stopping the server. Serialize those calls.
 
 ### Shutdown guarantee
 
-``ProxyServer/stop()`` stops accepting connections, closes the listener, closes active accepted and upstream channels, waits for in-flight connection setup and channel closure, stops the per-run TLS worker pool, and then returns. A returned `stop()` therefore marks the end of SwiftMITM network activity for that run.
+``ProxyServer/stop()`` stops accepting connections, closes the listener, closes active accepted and upstream channels, waits for in-flight connection setup and channel closure, stops the per-run TLS worker pool, and then returns. Your app still owns queued observations and storage. If you use `HTTPInspector`, call `drain()` after the proxy stops and before you call `shutdown()` on the inspector.
 
 Capture delivery already executing on an event loop must return before that loop can finish its work. A blocked sink can delay shutdown, which is another reason to keep ``CaptureEventSink/receive(_:)`` bounded and nonblocking.
 

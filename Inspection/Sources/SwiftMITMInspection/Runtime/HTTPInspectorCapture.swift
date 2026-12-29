@@ -19,16 +19,15 @@ extension HTTPInspector {
                 state.exchanges[exchangeKey]?.upgraded = true
             }
         case let .webSocketClose(id, _, _, _):
-            closeSocket(id, state: &state)
+            cleanupIncludingSockets(id, state: &state)
         default: break
         }
         return true
     }
 
-    private func closeSocket(_ id: UUID, state: inout Worker) {
+    func cleanupIncludingSockets(_ id: UUID, state: inout Worker) {
         for socketKey in state.sockets.keys.filter({ $0.id == id }) {
-            state.sockets.removeValue(forKey: socketKey)?.terminate()
-            state.offsets.removeValue(forKey: socketKey)
+            state.sockets.removeValue(forKey: socketKey)?.decoder.terminate()
         }
         cleanup(id, state: &state)
     }
@@ -127,7 +126,7 @@ extension HTTPInspector {
         }
     }
 
-    func cleanup(_ id: UUID, state: inout Worker) {
+    private func cleanup(_ id: UUID, state: inout Worker) {
         let keys = state.exchanges.keys.filter { $0.id == id }
         for key in keys {
             if let exchange = state.exchanges.removeValue(forKey: key) {

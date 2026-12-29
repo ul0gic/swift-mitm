@@ -1,57 +1,74 @@
-# Pause and edit an HTTP request
+# Edit, replay and export HTTP requests
 
-`InterceptionLab` demonstrates a public `HTTPControlRuntime` breakpoint for requests whose target is exactly `/debug` with no query. Other requests continue without pausing. When the breakpoint arrives, the console consumer resumes the original request or applies one configured header edit.
+Use `InterceptionLab` to edit a request at a breakpoint or replay a GET. These examples use the TCP proxy. HTTP/3 events do not enter the control or replay APIs.
 
 ## Start the proxy with an edit
 
-Use [Run the local interception lab](LocalLab.md) to generate isolated CA credentials and start repository-owned peers. The commands below assume your own origin is already running.
+For temporary certificates and a test origin, follow the [local lab](LocalLab.md). The commands below use your own HTTPS origin.
 
-The example expects an HTTPS origin at `localhost:9443` with a `/debug` endpoint. Put the matching P-256 interception CA certificate and private key in `$HOME/.swiftmitm/` and the origin's CA certificate in `$HOME/.swiftmitm/origin-ca.pem`. Start the proxy from `Examples/InterceptionLab`.
+The example expects an HTTPS origin at `localhost:9443` with a `/debug` endpoint. Put the matching P-256 interception CA certificate and private key in `$HOME/.swiftmitm/` and the origin's CA certificate in `$HOME/.swiftmitm/origin-ca.pem`. Run the commands from `Examples/InterceptionLab`. The `--allow-internal` flag permits connections to other internal services too. Use it only in an isolated lab.
 
 ```sh
 swift run InterceptionLab serve "$HOME/.swiftmitm/ca-cert.pem" "$HOME/.swiftmitm/ca-key.pem" \
   --allow-internal --origin-ca "$HOME/.swiftmitm/origin-ca.pem" --edit-header X-Lab=reviewed
 ```
 
-The listener binds to `127.0.0.1:8080`. The command permits internal destinations for this proxy process and adds the origin CA to its trust roots. At the breakpoint the console prints `paused GET /debug` and resumes the request with the configured `X-Lab` header. Without `--edit-header`, the request resumes unchanged.
-
-Issue a request from another terminal:
+Wait for `listening http://127.0.0.1:8080`. The proxy trusts the origin CA in addition to the system roots. Send a request from a second terminal.
 
 ```sh
 curl --noproxy '' --proxy http://127.0.0.1:8080 --cacert "$HOME/.swiftmitm/ca-cert.pem" https://localhost:9443/debug
 ```
 
+The console prints `paused GET /debug` and resumes the request with `X-Lab: reviewed`. Only the exact target `/debug` pauses. A query string prevents the match. Without `--edit-header`, the request resumes unchanged.
+
 Curl trusts the interception CA for this request. The example replaces any existing field with the configured name. If the configuration rejects the edit, it rejects the held request. A disconnect, shutdown, or deadline can also end the hold before the decision is applied.
 
-The control runtime uses `HTTPControlLimits` defaults: 256 rules, 256 KiB configuration, 16 callback tasks, 1 MiB per control body and 16 MiB retained control data. Replay uses `ReplayConfiguration` defaults of eight concurrent attempts and a 1 MiB request body. These bounds can be changed by an embedding application through the public configuration values.
+## Control limits
 
-The explicit proxy's outer CONNECT handshake bypasses HTTP control evaluation. Within an intercepted connection, edits, breakpoints and faults on protocol-upgrade handshakes are unsupported; matching unsupported actions fail rather than modifying upgraded traffic. Unmatched WebSocket traffic retains its existing forwarding and observation behavior. A WebSocket message observation is not an HTTP-body edit capability.
+`HTTPControlLimits` defaults to 256 rules, 256 KiB of configuration data and 16 callback tasks. It allows 1 MiB per control body and 16 MiB of retained control data. `ReplayConfiguration` defaults to eight concurrent attempts and a 1 MiB request body.
 
-`HTTPFault.resetAfterBytes` counts forwarded body payload bytes in the selected direction, after body replacement and before HTTP framing. Headers and trailers do not count; content-encoded bodies remain encoded for this counter.
+The proxy skips controls for the outer CONNECT handshake. An edit, breakpoint or fault that matches an unsupported upgrade handshake fails. Unmatched WebSocket traffic continues normally.
+
+`HTTPFault.resetAfterBytes` counts body bytes after replacement and before HTTP framing. The count excludes headers and trailers. It includes the encoded bytes if the body uses a content coding.
 
 ## Configuration lifetime
 
-A control runtime belongs to one active proxy server. Stopping and restarting a server does not erase retained callback charges; noncooperative callbacks remain charged until they exit. A concurrent server cannot share the same runtime.
+A control runtime belongs to one active proxy server. A second active server cannot share it. A callback keeps its reservation until it exits, even across a server restart.
 
-TLS HTTP/1 tunnels opened with an empty rule snapshot keep their raw forwarding path for that connection. Adding rules affects new tunnels; existing controlled HTTP/1 connections and explicit HTTP requests select snapshots per message, and HTTP/2 selects them per new stream. Response rules use the admitted request snapshot.
+When a rule changes, the proxy selects the new rules at these boundaries.
+
+- An HTTP/1 TLS tunnel that started without rules keeps forwarding raw bytes until it closes. Open a new tunnel to apply the rules.
+- Controlled HTTP/1 connections and explicit HTTP requests select rules per message.
+- HTTP/2 selects rules per new stream.
+
+The response uses the rules selected for its request.
 
 ## Replay and redacted HAR export
 
-Replay one explicit GET through the library's egress and upstream TLS policy:
+Use the same credentials and directory as above. Serve `/resource` without content compression. The example needs a known decoded size for HAR export.
+
+**The command overwrites `replay.har`.** Omit the file path to print response metadata only.
 
 ```sh
 swift run InterceptionLab replay "$HOME/.swiftmitm/ca-cert.pem" "$HOME/.swiftmitm/ca-key.pem" \
   https://localhost:9443/resource replay.har --allow-internal --origin-ca "$HOME/.swiftmitm/origin-ca.pem"
 ```
 
-The command expects an HTTPS origin you control at `localhost:9443`; the flags explicitly permit internal egress and trust `origin-ca.pem` in addition to system roots. Without `replay.har`, it reports response metadata only. With a path, it overwrites that path with a streamed HAR 1.2 document through the public `HARExporter` API when the replay result includes measured send/wait/receive timings and a known decoded response content size. Timings are in milliseconds and come from monotonic transport boundaries; the example does not infer them from HTTP head timestamps. Synthetic responses, incomplete uploads, overlapping exchanges and unknown decoded content sizes produce an explicit export error. The sample omits bodies, includes the replay request and response heads, and applies the exporter's built-in credential-header and query-name redaction. Review the file before sharing it because application-specific secrets may use other header or query names.
+Look for the replay status and `HAR 1.2 written`. The sample opens a temporary loopback listener on an available port. It sends one new GET without copied headers or a body. It verifies the origin and does not follow redirects or retry.
 
-The replay is a new GET with no copied headers or body. Its `ReplaySource` identifies a new source request ID and the `.original` representation; `ReplayResult` returns the attempt's separate request ID. It strips credentials by construction, uses one explicit destination, and does not follow redirects or retry. The sample briefly starts its loopback listener on an automatically selected port because `ProxyServer.replay` uses the server's event loop; it does not print or expose that port. Upstream TLS verification remains enabled.
+`ReplaySource` records a source request ID and the `.original` representation. `ReplayResult` gives the new request its own ID.
 
-The application owns replay authorization and export storage. A successful origin response does not establish a complete or redacted export; inspect the HAR and handle typed export errors.
+### If the request succeeds but export fails
+
+The example checks the result before opening the file. A successful response alone does not confirm an export. An older file can remain at the same path.
+
+- The exporter needs measured send, wait and receive times in milliseconds. Synthetic responses, incomplete uploads or overlapping exchanges can lack those timings.
+- Replay reports a decoded size for identity content coding. Chunked transfer is supported. A compressed response such as gzip leaves the decoded size unknown.
+
+The export includes both heads and omits bodies. Review headers and query values before sharing the file. The default rules redact known credential fields but cannot identify every app-specific secret.
 
 ## Admission overload
 
 With shared admission enabled, an accepted CONNECT client and its upstream connection each consume a global connection slot. The upstream also consumes a per-destination slot. IPv4 and IPv6 attempts for one upstream dial share that slot until the winner closes or all attempts fail.
 
-When the optional shared stream limit rejects a raw HTTP/1 request, the proxy closes that overloaded connection and reports its unfinished pipelined captures as failed. It cannot reset one raw HTTP/1 exchange independently. Other connections remain active; HTTP/2 stream rejection is scoped to the rejected stream.
+When the optional shared stream limit rejects a raw HTTP/1 request, the proxy closes that overloaded connection and reports its unfinished pipelined captures as failed. It cannot reset one raw HTTP/1 exchange independently. Other connections remain active. HTTP/2 can refuse a single stream.

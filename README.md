@@ -1,31 +1,21 @@
-# SwiftMITM
+# swift-mitm
 
-**Inspect, intercept, and replay network traffic from Swift.**
+Embed an HTTP proxy in a macOS app to inspect requests and responses. Use it only with traffic you own or have permission to inspect.
 
-SwiftMITM is an embeddable MITM engine for macOS developer tools and authorized security workflows. Build network inspectors, API debuggers, and traffic-analysis tools on Apple's SwiftNIO transport stack. Your application owns the interface, client trust, and storage.
+| Traffic | Listener | Requirements |
+|---|---|---|
+| HTTP/1.1 and HTTP/2 over TCP | [`ProxyServer`](Sources/SwiftMITM.docc/GettingStarted.md) | macOS 26 or later |
+| HTTP/3 over QUIC, experimental | [`HTTP3ProxyServer`](Sources/SwiftMITM.docc/HTTP3.md) | macOS 27 or later, one origin in an isolated lab |
 
-[Documentation](Documentation/README.md) · [Quick start](#quick-start) · [Local lab](Documentation/LocalLab.md) · [Integration guide](Sources/SwiftMITM.docc/GettingStarted.md) · [Security model](Sources/SwiftMITM.docc/SecurityModel.md)
-
-## Features
-
-- HTTP/1.1 and HTTP/2 interception, ordinary HTTP proxying, HTTPS CONNECT, configured prior-knowledge HTTP/2, and trusted PROXY v2 ingress.
-- Streaming SSE, native gRPC, binary/text gRPC-Web, descriptor-based protobuf inspection, and gzip, deflate, and Brotli decoding.
-- WebSocket frame capture and fragmented-message inspection, including supported permessage-deflate negotiation and RFC 8441 transport.
-- Ordered HTTP rules, header edits, bounded body replacement, synthetic responses, destination mapping, breakpoints, delays, throttling, and resets.
-- Explicit request replay and streaming HAR 1.2 export with credential redaction, measured timings, and original/effective capture provenance.
-- Configurable capture and inspection budgets, shared resource admission, scoped HTTP/1 connection reuse, and deliberate encrypted pass-through.
-
-For intercepted TLS over TCP, SwiftMITM buffers a fragmented ClientHello, selects HTTP/2 or HTTP/1.1 with the origin first, then replays the buffered bytes into the downstream TLS handler.
-
-Inspection happens before raw payload-retention limits. Original traffic and edited traffic remain separate representations. A narrow SwiftNIO codec patch preserves header-value octets. Explicit forwarding can still normalize whitespace and framing.
+Both listeners ship in the `SwiftMITM` product. Start each listener separately. Your app controls client trust, access to the proxy and capture storage.
 
 ## Quick start
 
-SwiftMITM requires macOS 26 or later and Swift tools 6.4. Pull requests build with Xcode 27.1. [FirstCapture](Examples/FirstCapture/README.md) runs a proxy and prints JSON Lines through the public API.
+Use Swift tools 6.4. [Add swift-mitm with SwiftPM](Sources/SwiftMITM.docc/GettingStarted.md#add-the-package) or run an example from this repository.
 
-Supply a matching P-256 interception CA certificate and private key in `$HOME/.swiftmitm/`, outside the repository. See the [CA guide](Sources/SwiftMITM.docc/CertificateAuthorityAndTrust.md), or use the [local lab](Documentation/LocalLab.md) for generated credentials and controlled peers.
+For a first capture, use the [local lab](Documentation/LocalLab.md). It creates temporary certificates and an HTTPS server on your Mac. Watch two server-sent events, change a request header and export a replay to HAR. The lab leaves system trust and proxy settings unchanged.
 
-From the repository root:
+If you already have a matching P-256 CA certificate and private key, run [FirstCapture](Examples/FirstCapture/README.md) from the repository root. Keep the key outside the repository.
 
 ```sh
 cd Examples/FirstCapture
@@ -35,35 +25,25 @@ swift run FirstCapture \
   --port 8080
 ```
 
-After the `listening` record, send traffic from another terminal:
+Wait for the `listening` record. [Send a request](Examples/FirstCapture/README.md#capture-http-and-https) from a second terminal. Match `requestHead`, `responseHead` and `responseEnd` by ID. The example prints byte counts and omits payloads by default. Press Control-C to stop it.
 
-```sh
-curl --noproxy '' --proxy http://127.0.0.1:8080 \
-  --cacert "$HOME/.swiftmitm/ca-cert.pem" https://example.com/
-```
+## Choose what to capture
 
-Look for correlated `requestHead`, `responseHead`, body-chunk metadata, and `responseEnd` records. Payload retention defaults to zero. Control-C stops the proxy; neither example changes system trust or proxy settings.
+- [HTTP/1 and HTTP/2](Sources/SwiftMITM.docc/CaptureEvents.md) report headers, body chunks, trailers and WebSocket frames. Use explicit proxy requests, HTTPS CONNECT, prior-knowledge HTTP/2 or a trusted PROXY v2 forwarder.
+- [HTTP/3](Sources/SwiftMITM.docc/HTTP3.md) reports ordered fields, body chunks and trailers through `HTTP3Event`. Direct your client to the UDP listener. A TCP proxy setting alone does not route QUIC traffic.
+- [Semantic inspection](Documentation/Inspection.md) adds SSE, gRPC, gRPC-Web, protobuf fields and WebSocket messages to TCP capture. Link `SwiftMITMInspection` alongside `SwiftMITM`. The inspector sees bytes before capture limits apply.
+- [HTTP controls](Documentation/ActiveDebugging.md) let you pause, edit or replace TCP requests and responses. You can also remap destinations, simulate delays and resets, replay requests and export HAR 1.2.
 
-For a runnable HTTPS/SSE observer, paused header edit, replay, and redacted HAR demonstration, run the [local InterceptionLab](Documentation/LocalLab.md).
+HTTP/3 events do not enter the inspection, control, replay or HAR APIs. Use `onBody` to inspect each HTTP/3 chunk or `captureBodyLimit` to keep a prefix.
 
-## Embed it
+## Trust and storage
 
-[Add SwiftMITM with SwiftPM](Sources/SwiftMITM.docc/GettingStarted.md#add-the-package). Link `SwiftMITM` for transport, capture, controls, replay, and export. Add `SwiftMITMInspection` for semantic inspection. The [example manifest](Examples/InterceptionLab/Package.swift) shows both products.
+Listeners bind to loopback by default. The proxy verifies origin certificates and restricts access to internal destinations. Your app must protect the CA key and decide which event data to keep. Certificate pinning can prevent interception.
 
-Create a `CertificateAuthority`, supply a `CaptureEventSink`, configure `ProxyServer`, and consume events until shutdown. Capture callbacks are synchronous and can arrive concurrently; use a bounded handoff for slow consumers.
-
-[Embedding inspection](Documentation/Embedding.md) · [Capture API](Sources/SwiftMITM.docc/CaptureEvents.md) · [Inspection](Documentation/Inspection.md) · [Active debugging](Documentation/ActiveDebugging.md) · [Lifecycle](Sources/SwiftMITM.docc/LifecycleAndConcurrency.md)
-
-## Security and boundaries
-
-Loopback binding, upstream certificate verification, and restricted internal destinations are defaults. Your host application controls authorization, CA-key persistence, client trust, and retained traffic. See the [security model](Sources/SwiftMITM.docc/SecurityModel.md).
-
-HTTP/3, QUIC, `h2c` upgrade, and ECH decryption are unsupported. HTTP controls do not edit CONNECT or upgrade handshakes. Certificate pinning can prevent interception; explicit pass-through preserves encrypted connectivity without decrypted capture.
-
-If you use trusted PROXY v2 ingress, upgrade from 0.2.5 to 0.2.6 or later. Version 0.2.6 fixes TLS disconnects during HTTP/1.1 handoff with HTTP controls enabled and applies the shared stream limit to cleartext HTTP/1.1 requests.
+[Documentation](Documentation/README.md) · [Certificate authority and trust](Sources/SwiftMITM.docc/CertificateAuthorityAndTrust.md) · [Security model](Sources/SwiftMITM.docc/SecurityModel.md)
 
 ## License
 
-SwiftMITM is [MIT licensed](LICENSE). Vendored SwiftNIO codec sources retain Apache 2.0 notices; llhttp retains its MIT license and the SwiftNIO wrapper's Apache 2.0 notices. See [Vendor/](Vendor/).
+swift-mitm is [MIT licensed](LICENSE).
 
-[Contributing](CONTRIBUTING.md) · [Release notes](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) · [Support](SUPPORT.md) · [Report a vulnerability](SECURITY.md)
+[Contributing](CONTRIBUTING.md) · [Release notes](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/ul0gic/swift-mitm/discussions) · [Report a vulnerability](SECURITY.md)

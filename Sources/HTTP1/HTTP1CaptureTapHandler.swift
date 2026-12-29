@@ -22,9 +22,7 @@ final class HTTP1CaptureTapHandler: ChannelInboundHandler {
     private let onResourceLimit: @Sendable () -> Void
     private var currentID: UUID?
     private var upgradeRequestID: UUID?
-    private var responseUpgradeRequested = false
     private var bodyBuffer: CaptureBodyBuffer
-    private var permessageDeflate = false
     private var resourceLimitReached = false
 
     init(
@@ -59,7 +57,6 @@ final class HTTP1CaptureTapHandler: ChannelInboundHandler {
             requestProvider: { [self] in
                 let exchange = correlator.peek()
                 currentID = exchange?.id
-                responseUpgradeRequested = exchange?.webSocketUpgradeRequested ?? false
                 return exchange.map {
                     HTTP1RequestMetadata(
                         method: $0.method,
@@ -105,10 +102,10 @@ final class HTTP1CaptureTapHandler: ChannelInboundHandler {
     private func handle(_ output: HTTP1ParserOutput) {
         guard !correlator.isFailed else { return }
         switch output {
-        case let .requestHead(method, path, headers):
-            emitRequestHead(method: method, path: path, headers: headers)
-        case let .responseHead(status, headers):
-            emitResponseHead(status: status, headers: headers)
+        case let .requestHead(request, path, headers):
+            emitRequestHead(request, path: path, headers: headers)
+        case let .responseHead(status, headers, upgrade):
+            emitResponseHead(status: status, headers: headers, upgrade: upgrade)
         case let .trailers(headers):
             guard let id = currentID else { return }
             sink.receive(
@@ -118,10 +115,6 @@ final class HTTP1CaptureTapHandler: ChannelInboundHandler {
             )
         case .messageComplete:
             completeMessage()
-        case .upgradeRequested:
-            upgradeRequestID = currentID
-        case .upgraded:
-            handleWebSocketUpgrade()
         case .failed:
             correlator.failOutstanding(sink: sink, message: "HTTP/1 capture parser failed")
         }
@@ -139,25 +132,12 @@ final class HTTP1CaptureTapHandler: ChannelInboundHandler {
         currentID = nil
     }
 
-    private func handleWebSocketUpgrade() {
-        guard let id = currentID else { return }
-        sink.receive(.responseEnd(requestID: id, truncated: false))
-        correlator.end(id: id, request: false)
-        currentID = nil
-        webSocketSession.open(
-            id: id,
-            sink: sink,
-            captureLimit: captureBodyLimit,
-            permessageDeflate: permessageDeflate
-        )
-    }
-
-    private func emitRequestHead(method: String, path: String, headers: [HTTPHeaderField]) {
+    private func emitRequestHead(_ request: HTTP1RequestMetadata, path: String, headers: [HTTPHeaderField]) {
         let id = UUID()
         guard correlator.enqueue(
             id: id,
-            method: method,
-            webSocketUpgradeRequested: HTTP1MessageParser.isWebSocketUpgrade(headers),
+            method: request.method,
+            webSocketUpgradeRequested: request.webSocketUpgradeRequested,
             requestEnded: false
         ) else {
             resourceLimitReached = true
@@ -166,6 +146,9 @@ final class HTTP1CaptureTapHandler: ChannelInboundHandler {
             return
         }
         currentID = id
+        if request.webSocketUpgradeRequested {
+            upgradeRequestID = id
+        }
         bodyBuffer = CaptureBodyBuffer(limit: captureBodyLimit)
         let host = headers.first { $0.name.lowercased() == "host" }?.value ?? authority
         sink.receive(
@@ -175,7 +158,7 @@ final class HTTP1CaptureTapHandler: ChannelInboundHandler {
                     timestamp: Date(),
                     scheme: scheme,
                     authority: host,
-                    method: method,
+                    method: request.method,
                     path: path,
                     version: .http11,
                     headers: headers,
@@ -185,11 +168,20 @@ final class HTTP1CaptureTapHandler: ChannelInboundHandler {
         )
     }
 
-    private func emitResponseHead(status: Int, headers: [HTTPHeaderField]) {
+    private func emitResponseHead(
+        status: Int,
+        headers: [HTTPHeaderField],
+        upgrade: HTTP1ParserOutput.WebSocketUpgrade
+    ) {
         guard let id = currentID else { return }
         bodyBuffer = CaptureBodyBuffer(limit: captureBodyLimit)
-        permessageDeflate = Self.negotiatesPermessageDeflate(headers)
-        resolveWebSocketUpgrade(status: status, headers: headers, id: id)
+        if upgrade == .accepted {
+            correlator.acceptWebSocketUpgrade(id: id)
+        }
+        if upgrade != .none {
+            sink.receive(.requestEnd(requestID: id, truncated: false))
+            correlator.end(id: id, request: true)
+        }
         sink.receive(
             .responseHead(
                 CapturedResponseHead(
@@ -201,16 +193,14 @@ final class HTTP1CaptureTapHandler: ChannelInboundHandler {
                 )
             )
         )
-    }
-
-    private func resolveWebSocketUpgrade(status: Int, headers: [HTTPHeaderField], id: UUID) {
-        guard responseUpgradeRequested, !((100..<200).contains(status) && status != 101) else { return }
-        if status == 101, HTTP1MessageParser.isWebSocketUpgrade(headers) {
-            correlator.acceptWebSocketUpgrade(id: id)
-        }
-        sink.receive(.requestEnd(requestID: id, truncated: false))
-        correlator.end(id: id, request: true)
-        responseUpgradeRequested = false
+        guard upgrade == .accepted, !correlator.isFailed else { return }
+        completeMessage()
+        webSocketSession.open(
+            id: id,
+            sink: sink,
+            captureLimit: captureBodyLimit,
+            permessageDeflate: Self.negotiatesPermessageDeflate(headers)
+        )
     }
 
     private func enterAcceptedWebSocketIfNeeded() {

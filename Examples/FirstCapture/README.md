@@ -1,6 +1,8 @@
 # FirstCapture
 
-An external SwiftPM executable demonstrating public SwiftMITM HTTP/HTTPS capture, streaming metadata, deliberate TLS pass-through, and signal-driven shutdown. Requires macOS 26 or later and Swift tools 6.4.
+Print HTTP and HTTPS capture events as JSON Lines on macOS 26 or later. Use Swift tools 6.4. FirstCapture uses TCP. For QUIC, see [HTTP/3](../../Sources/SwiftMITM.docc/HTTP3.md).
+
+If you need temporary credentials and a local HTTPS server, start with the [local lab](../../Documentation/LocalLab.md).
 
 ## Start
 
@@ -10,24 +12,28 @@ Place the matching P-256 interception CA certificate and private key in `$HOME/.
 swift run FirstCapture --ca-cert "$HOME/.swiftmitm/ca-cert.pem" --ca-key "$HOME/.swiftmitm/ca-key.pem" --port 8080
 ```
 
-The listener binds only to `127.0.0.1`. Standard output is JSON Lines, beginning with a record such as `{"type":"listening","port":8080}`; key order is unspecified. `--port 0` chooses an available port and reports it. SIGINT (Control-C) stops the server and drains delivery, emitting `{"type":"stopped"}` only when delivery remains intact. In async mode, draining never waits for stdout readiness: a full pipe cancels delivery. SIGTERM explicitly cancels async delivery before stopping the server. Synchronous mode retains its blocking delivery and graceful drain for both signals.
+Look for `{"type":"listening","port":8080}` on stdout. Key order can vary. The listener binds only to `127.0.0.1`. Use `--port 0` to select an available port. Substitute the reported port in the requests below.
 
-The example changes neither system proxy settings nor system trust. Standard error contains usage or startup/cleanup failures, without certificate material or private-key contents. Invalid arguments exit 2; other setup/shutdown failures exit 1.
+The example leaves system proxy settings and trust unchanged. It reports errors on stderr. Invalid arguments return exit status 2. Other startup and shutdown failures return 1.
+
+Press Control-C to stop. Check for `{"type":"stopped"}` before treating the transcript as complete. A zero exit status alone cannot establish complete delivery.
 
 ## Capture HTTP and HTTPS
 
-In a second terminal in this directory:
+Send these requests from another terminal. They require network access to example.com.
 
 ```sh
 curl --noproxy '' --proxy http://127.0.0.1:8080 http://example.com/
 curl --noproxy '' --proxy http://127.0.0.1:8080 --cacert "$HOME/.swiftmitm/ca-cert.pem" https://example.com/
 ```
 
-These commands depend on external network availability. `--cacert` scopes client trust to that invocation; upstream certificate verification remains enabled against system trust. Expect `requestHead`, `responseHead`, body-chunk metadata, and `requestEnd`/`responseEnd` records sharing an `id`. A `streamError` terminates an unfinished capture; `connectionFailure` includes stable reason and available stage/code metadata. CONNECT acceptance alone does not establish upstream TLS success.
+`--cacert` applies to this curl invocation. The proxy verifies the origin separately with system roots. Expect `requestHead`, `responseHead`, body-chunk metadata, and `requestEnd`/`responseEnd` records sharing an `id`. A `streamError` terminates an unfinished capture. A `connectionFailure` includes stable reason and available stage/code metadata. CONNECT acceptance alone does not establish upstream TLS success.
 
-Headers, paths, free-form error text, and WebSocket close text are omitted. Method and authority output are limited to 256 characters each. Body records report observed `byteCount` and retained `retainedBytes`; payload retention defaults to zero. To opt into base64 payload output, restart with `--capture-bytes 65536`. This applies the library's body and opaque retention limits; it does not decode SSE, gRPC, compression, or WebSocket content.
+The example omits headers, paths, free-form errors and WebSocket close text. It limits the method and authority to 256 characters each. Compare `byteCount` with `retainedBytes` to check how much data you kept.
 
-## Stream and bypass
+The default omits payloads. To print them in base64, restart with `--capture-bytes 65536`. Treat this output as sensitive. For message decoding, see [Inspection](../../Documentation/Inspection.md).
+
+## Stream events
 
 For SSE, start an HTTPS origin you control at `localhost:9443` with an `/events` endpoint that flushes events. Put its CA certificate in `$HOME/.swiftmitm/origin-ca.pem`. Stop the first proxy with Control-C and restart it with access to internal destinations and the origin trust root.
 
@@ -42,23 +48,34 @@ After the `listening` record, send the request from the second terminal.
 curl --noproxy '' --no-buffer --proxy http://127.0.0.1:8080 --cacert "$HOME/.swiftmitm/ca-cert.pem" https://localhost:9443/events
 ```
 
-The client trusts the interception CA. FirstCapture adds the origin CA to its system trust roots. Streaming body-chunk records can arrive before `responseEnd`, and byte counts continue after retained payload is exhausted.
+The client trusts the interception CA. Only the proxy adds the origin CA to its trust roots. Streaming body-chunk records can arrive before `responseEnd`, and byte counts continue after retained payload is exhausted.
 
-For a client that must keep origin-to-client TLS intact, restart with `--passthrough example.com:443` and run:
+## Keep TLS end to end
+
+Restart with `--passthrough example.com:443`. Send an HTTPS request without the interception CA.
 
 ```sh
 curl --noproxy '' --proxy http://127.0.0.1:8080 https://example.com/
 ```
 
-The client validates the origin directly using its own trust roots. Expect `opaqueOpen` with `reason:"policySelected"`, opaque byte metadata, and an opaque terminal outcome; decrypted HTTP capture is unavailable. Pass-through uses exact host-and-port rules, can be repeated, and does not bypass egress policy. It is never an automatic retry after failed interception. Normalize international DNS names to ASCII A-labels before supplying rules.
+The client validates the origin directly using its own trust roots. Expect `opaqueOpen` with `reason:"policySelected"`, opaque byte metadata, and an opaque close or error. The proxy cannot capture decrypted HTTP. Pass-through uses exact host-and-port rules, can be repeated, and does not bypass egress policy. It is never an automatic retry after failed interception. Normalize international DNS names to ASCII A-labels before supplying rules.
 
 ## Bounded async handoff
 
-Add `--async` to move JSON delivery to one consumer task. `BoundedDelivery.swift` is an example-owned single-consumer ring, not a SwiftMITM API. Producers project events into metadata/payload JSON before enqueueing; they never retain the original event, header collection, target object, or error string in the queue. The queue holds at most 256 records and 1,048,576 encoded bytes, including all retained metadata and base64 payload. Fixed ring/object overhead and the consumer's one in-flight record (at most another 1,048,576 encoded bytes plus its newline) are additional; this is not a process-memory bound. Oversized payloads fail before projection; bounded projection can still allocate a temporary encoded record before admission.
+By default, a blocked stdout write can delay forwarding. Add `--async` to move JSON writes to one consumer task. The example encodes each record before queuing it. It does not retain the original events.
 
-Overflow atomically stores `DeliveryError.overflow` outside the queue, discards queued data, and cancels any pending stdout write. The consumer throws and releases its in-flight record. A terminal record such as `{"type":"deliveryLoss","reason":"overflow","allActiveCapturesIncomplete":true}` is attempted on nonblocking stderr independently of stdout progress; stdout receives the record only if no partially written record prevents it and space is immediately available. Stalled or closed output can prevent delivery of the notification itself; the typed failure remains outside the queue. Treat every active capture as incomplete, and do not interpret previous successful individual outcomes as proof of an intact overall history. Subsequent producer events are discarded while proxy forwarding continues until a signal stops it. No successful capture terminals are synthesized. Delivery loss also suppresses the normal `stopped` record.
+The queue holds 256 records and 1 MiB of encoded data, including metadata and base64 payloads. One more record of up to 1 MiB plus a newline can be in flight. Temporary encoding buffers and queue overhead also use memory.
 
-SIGINT stops the proxy first, then finishes and drains the queue only while stdout is immediately writable. If a write would block, delivery terminates with `DeliveryError.cancelled` and remaining storage is released. SIGTERM explicitly cancels delivery before stopping the proxy. Cancelling the consumer task also wakes a pending read or stdout write; no shutdown path waits for a stalled stdout pipe in async mode. `AsyncStdout.swift` uses nonblocking Darwin writes and a readiness source with at most one in-flight record. Per-descriptor `F_SETNOSIGPIPE` keeps closed stdout/stderr pipes from terminating the process during async delivery; a failed stdout write terminates delivery with `outputFailed` while forwarding continues until a signal. Both descriptors' original nonblocking and SIGPIPE settings are restored after delivery ends or configuration fails. Synchronous callbacks retain stdout backpressure without `--async`. The recipe creates one consumer task, never one task per event; it does not promise lossless capture when output cannot keep up.
+| Condition | Async behavior |
+|---|---|
+| Queue overflow | Discard queued records, cancel the pending write and stop accepting events. Proxy forwarding continues. |
+| Output failure | Report `outputFailed` when possible. Forwarding continues until you stop the proxy. |
+| Control-C | Stop the proxy and drain output while stdout is writable. Cancel delivery if a write would block. |
+| SIGTERM | Cancel delivery before stopping the proxy. |
+
+On overflow, look for `deliveryLoss` on stderr. The example also tries stdout if it can write a complete record. A stalled or closed pipe can prevent either notice. Treat all active captures as incomplete after delivery loss. The normal `stopped` record is suppressed.
+
+Without `--async`, both signals request a graceful stop. Synchronous writes can block that shutdown.
 
 ## Options
 
@@ -69,4 +86,5 @@ SIGINT stops the proxy first, then finishes and drains the queue only while stdo
 | `--capture-bytes INT` | `0` | Nonnegative retained payload limit. |
 | `--passthrough AUTHORITY` | None | Repeatable exact authority bypass. |
 | `--upstream-ca PATH` | None | Repeatable additional origin trust roots in PEM files. |
-| `--async`, `--allow-internal` | Off | Async delivery; explicitly permit internal origins. |
+| `--async` | Off | Queue JSON output for a single consumer. |
+| `--allow-internal` | Off | Permit access to internal destinations for this proxy. |

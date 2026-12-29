@@ -1,7 +1,6 @@
 import Foundation
 import NIOCore
 import NIOHTTP1
-import SwiftMITMHTTP1Codec
 
 extension ProxyServer {
     func configureExplicitInbound(
@@ -14,14 +13,9 @@ extension ProxyServer {
         return channel.eventLoop.makeCompletedFuture {
             let sync = channel.pipeline.syncOperations
             if case .explicitHTTP = ingress {
-                var configuration = BytePreservingHTTPResponseEncoder.Configuration()
-                configuration.automaticallySetFramingHeaders = false
-                let encoder = BytePreservingHTTPResponseEncoder(configuration: configuration)
+                let encoder = BytePreservingHTTPResponseEncoder()
                 try sync.addHandler(encoder, name: Self.encoderName)
-                let decoder = ByteToMessageHandler(BytePreservingHTTPRequestDecoder(
-                    leftOverBytesStrategy: .forwardBytes,
-                    responseEncoder: encoder
-                ))
+                let decoder = ByteToMessageHandler(BytePreservingHTTPRequestDecoder(responseEncoder: encoder))
                 try sync.addHandler(decoder, name: Self.decoderName)
             } else {
                 var configuration = HTTPResponseEncoder.Configuration()
@@ -53,10 +47,10 @@ extension ProxyServer {
                     code: code
                 )))
             },
-            onEstablished: { [self] tunnel, authority in
+            onEstablished: { [self] tunnel, target in
                 onConnectEstablished(
                     channel: tunnel,
-                    authority: authority,
+                    target: target,
                     connectionID: connectionID,
                     tlsRuntime: tlsRuntime
                 )
@@ -92,10 +86,10 @@ extension ProxyServer {
             captureBodyLimit: captureBodyLimit,
             connectionID: connectionID,
             connect: { [self] target, loop in connectControlledHTTP(target: target, tlsRuntime: tlsRuntime, on: loop) },
-            onCONNECT: { [self] tunnel, authority in
+            onCONNECT: { [self] tunnel, target in
                 onConnectEstablished(
                     channel: tunnel,
-                    authority: authority,
+                    target: target,
                     connectionID: connectionID,
                     tlsRuntime: tlsRuntime
                 )
@@ -155,17 +149,10 @@ extension ProxyServer {
 
     private func onConnectEstablished(
         channel: Channel,
-        authority: String,
+        target: ConnectionTarget,
         connectionID: UUID,
         tlsRuntime: ProxyTLSRuntime
     ) {
-        guard let target = ConnectionTarget(
-            explicitConnectAuthority: authority,
-            ingressProvenance: explicitIngressProvenance
-        ) else {
-            channel.close(promise: nil)
-            return
-        }
         let pipeline = channel.pipeline
         let failureHandler = NIOLoopBound(
             TransparentConnectionFailureHandler(sink: sink, connectionID: connectionID),
@@ -189,7 +176,7 @@ extension ProxyServer {
             channel.close(promise: nil)
             return
         }
-        if interceptionPolicy.allowsPassThrough(host: target.connectionHost, port: target.port) {
+        if interceptionPolicy.allowsPassThrough(target) {
             configureExplicitOpaque(
                 channel: channel,
                 target: target,
@@ -207,13 +194,6 @@ extension ProxyServer {
         )
     }
 
-    private var explicitIngressProvenance: ConnectionIngressProvenance {
-        if case .explicitHTTP = ingress {
-            return .explicitHTTP
-        }
-        return .explicitConnect
-    }
-
     private func configureExplicitTLS(
         channel: Channel,
         target: ConnectionTarget,
@@ -223,7 +203,7 @@ extension ProxyServer {
     ) {
         let pipeline = channel.pipeline
         failureHandler.value.beginTLSSetup(
-            deadline: timeoutPolicy.tlsHandshakeDeadline.nioTimeAmount ?? .seconds(10),
+            deadline: timeoutPolicy.tlsHandshakeDeadlineTimeAmount,
             setupToken: setupToken
         )
         let pendingReads = PendingTLSReads(eventLoop: channel.eventLoop)

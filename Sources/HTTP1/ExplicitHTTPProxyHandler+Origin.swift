@@ -2,7 +2,6 @@ import Foundation
 import NIOCore
 import NIOHTTP1
 import NIOHTTP2
-import SwiftMITMHTTP1Codec
 
 extension ExplicitHTTPProxyHandler {
     func configureOrigin(_ connection: HTTPForwardConnection, exchange: Exchange) {
@@ -72,15 +71,10 @@ extension ExplicitHTTPProxyHandler {
                 HTTPForwardResponseHandler(owner: self)
             ])
         } else {
-            var configuration = BytePreservingHTTPRequestEncoder.Configuration()
-            configuration.automaticallySetFramingHeaders = false
-            let decoder = BytePreservingHTTPResponseDecoder(
-                leftOverBytesStrategy: .forwardBytes,
-                informationalResponseStrategy: .forward
-            )
+            let decoder = BytePreservingHTTPResponseDecoder(leftOverBytesStrategy: .forwardBytes)
             exchange.responseDecoder = decoder
             try channel.pipeline.syncOperations.addHandlers([
-                BytePreservingHTTPRequestEncoder(configuration: configuration),
+                BytePreservingHTTPRequestEncoder(),
                 ByteToMessageHandler(decoder),
                 HTTPForwardResponseHandler(owner: self)
             ])

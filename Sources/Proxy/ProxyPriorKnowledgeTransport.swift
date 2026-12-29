@@ -6,14 +6,8 @@ extension ProxyServer {
         _ channel: Channel,
         configuration: HTTP2PriorKnowledgeIngress
     ) -> EventLoopFuture<Void> {
-        guard let target = ConnectionTarget(
-            explicitConnectAuthority: configuration.authority,
-            ingressProvenance: .priorKnowledgeHTTP2
-        ) else {
-            return channel.eventLoop.makeFailedFuture(ProxyConnectionError.egressBlocked(configuration.authority))
-        }
-        return channel.setOption(ChannelOptions.autoRead, value: false)
-            .flatMap { [self] in connectUpstreamRaw(target: target, on: channel.eventLoop) }
+        channel.setOption(ChannelOptions.autoRead, value: false)
+            .flatMap { [self] in connectUpstreamRaw(target: configuration.target, on: channel.eventLoop) }
             .flatMap { [self] upstream in
                 bridgeHTTP2(
                     inbound: channel,

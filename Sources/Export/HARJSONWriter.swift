@@ -93,14 +93,14 @@ struct HARJSONWriter {
         return components
     }
 
-    func include(_ body: HARBody?, configuration: HARExportConfiguration) -> Bool {
-        guard let body, case let .includeUnredacted(mimeTypes) = configuration.bodyPolicy else { return false }
+    func include(_ body: HARBody, configuration: HARExportConfiguration) -> Bool {
+        guard case let .includeUnredacted(mimeTypes) = configuration.bodyPolicy else { return false }
         let mime = body.mimeType.split(separator: ";", maxSplits: 1).first.map(String.init)?.lowercased()
         return mime.map { mimeTypes.contains($0) } ?? false
     }
 
-    func validText(_ body: HARBody?) throws -> Bool {
-        guard let body, body.isText else { return false }
+    func validText(_ body: HARBody) throws -> Bool {
+        guard body.isText else { return false }
         var validator = HARUTF8Validator()
         for (index, byte) in body.bytes.enumerated() {
             if index & 65_535 == 0 {

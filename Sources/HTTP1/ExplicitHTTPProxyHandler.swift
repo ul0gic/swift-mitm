@@ -1,7 +1,6 @@
 import Foundation
 import NIOCore
 import NIOHTTP1
-import SwiftMITMHTTP1Codec
 
 final class ExplicitHTTPProxyHandler: ChannelInboundHandler, RemovableChannelHandler {
     typealias InboundIn = HTTPServerRequestPart
@@ -12,7 +11,7 @@ final class ExplicitHTTPProxyHandler: ChannelInboundHandler, RemovableChannelHan
     let correlator: HTTP1ExchangeCorrelator
     let connectionID: UUID
     let connect: @Sendable (HTTPForwardTarget, EventLoop) -> EventLoopFuture<HTTPForwardConnection>
-    let onCONNECT: @Sendable (Channel, String) -> Void
+    let onCONNECT: @Sendable (Channel, ConnectionTarget) -> Void
     let onResourceLimit: @Sendable () -> Void
     let controlRuntime: HTTPControlRuntime?
     let controlEventSink: any HTTPControlEventSink?
@@ -42,7 +41,7 @@ final class ExplicitHTTPProxyHandler: ChannelInboundHandler, RemovableChannelHan
         captureBodyLimit: Int,
         connectionID: UUID,
         connect: @escaping @Sendable (HTTPForwardTarget, EventLoop) -> EventLoopFuture<HTTPForwardConnection>,
-        onCONNECT: @escaping @Sendable (Channel, String) -> Void,
+        onCONNECT: @escaping @Sendable (Channel, ConnectionTarget) -> Void,
         terminalResponseHeaders: NIOLoopBound<HTTP2TerminalResponseHeaders>? = nil,
         options: HTTPForwardOptions = HTTPForwardOptions()
     ) {
@@ -104,7 +103,7 @@ final class ExplicitHTTPProxyHandler: ChannelInboundHandler, RemovableChannelHan
             pendingRequestKeepAlive = nil
             admit(head, isKeepAlive: isKeepAlive)
         case .body:
-            guard let exchange = receiving, exchange.head.method != .CONNECT else {
+            guard let exchange = receiving, case .forward = exchange.destination else {
                 reject(status: .badRequest, message: "Invalid HTTP/1 request body")
                 return
             }
@@ -139,9 +138,9 @@ final class ExplicitHTTPProxyHandler: ChannelInboundHandler, RemovableChannelHan
         if !exchange.controlReady {
             return
         }
-        if exchange.head.method == .CONNECT {
+        if case let .connect(target) = exchange.destination {
             if active === exchange {
-                establishCONNECT(exchange)
+                establishCONNECT(exchange, target: target)
             }
         } else {
             forward(.end(trailers), for: exchange)
@@ -190,8 +189,7 @@ final class ExplicitHTTPProxyHandler: ChannelInboundHandler, RemovableChannelHan
     }
 
     func admit(_ head: HTTPRequestHead, isKeepAlive: Bool) {
-        let target = forwardTarget(for: head)
-        guard validateAdmission(head, target: target) else { return }
+        guard let destination = validatedDestination(for: head) else { return }
         let id = suppliedRequestID ?? UUID()
         guard correlator.enqueue(id: id, method: head.method.rawValue, requestEnded: false, published: false) else {
             connectionFailureEmitted = true
@@ -203,7 +201,7 @@ final class ExplicitHTTPProxyHandler: ChannelInboundHandler, RemovableChannelHan
         let exchange = Exchange(
             id: id,
             head: head,
-            target: target,
+            destination: destination,
             bodyLimit: captureBodyLimit,
             requestKeepAlive: isKeepAlive
         )
@@ -226,24 +224,26 @@ final class ExplicitHTTPProxyHandler: ChannelInboundHandler, RemovableChannelHan
         }
     }
 
-    func validateAdmission(_ head: HTTPRequestHead, target: HTTPForwardTarget?) -> Bool {
+    private func validatedDestination(for head: HTTPRequestHead) -> Destination? {
         guard receiving == nil, !Self.ambiguous(head.headers),
               head.version == .http1_1 || (typedHTTP2 && head.version.major == 2) else {
             reject(status: .badRequest, message: "Invalid HTTP/1 request framing")
-            return false
+            return nil
         }
         if head.method == .CONNECT {
-            guard ConnectionTarget(explicitConnectAuthority: head.uri) != nil,
+            guard let target = ConnectionTarget(explicitConnectAuthority: head.uri, ingressProvenance: .explicitHTTP),
                   !head.headers.contains(name: "transfer-encoding"),
                   head.headers["content-length"].allSatisfy({ $0 == "0" }) else {
                 reject(status: .badRequest, message: "Invalid CONNECT request")
-                return false
+                return nil
             }
-        } else if target == nil {
-            reject(status: .badRequest, message: "Invalid absolute HTTP request target")
-            return false
+            return .connect(target)
         }
-        return true
+        guard let target = forwardTarget(for: head) else {
+            reject(status: .badRequest, message: "Invalid absolute HTTP request target")
+            return nil
+        }
+        return .forward(target)
     }
 
     func startNext() {
@@ -257,16 +257,21 @@ final class ExplicitHTTPProxyHandler: ChannelInboundHandler, RemovableChannelHan
             sendControlledResponse(status: status, headers: headers, body: body, exchange: exchange)
             return
         }
-        guard let target = exchange.target else {
+        switch exchange.destination {
+        case let .connect(tunnel):
             if exchange.requestEnded {
-                establishCONNECT(exchange)
+                establishCONNECT(exchange, target: tunnel)
             }
-            return
+        case let .forward(target):
+            startForwarding(exchange, target: target, on: context.eventLoop)
         }
+    }
+
+    private func startForwarding(_ exchange: Exchange, target: HTTPForwardTarget, on loop: EventLoop) {
         if takeReusableOrigin(exchange, target: target) {
             return
         }
-        connect(target, context.eventLoop).hop(to: context.eventLoop).assumeIsolated().whenComplete { result in
+        connect(target, loop).hop(to: loop).assumeIsolated().whenComplete { result in
             switch result {
             case let .failure(error):
                 guard !self.stopped else { return }
