@@ -96,7 +96,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ul0gic/swift-network-evolution.git",
       "state" : {
-        "revision" : "eba68862fd365d0706200bb38479c90cbee21e82",
+        "revision" : "14f860c52195465dabadbddc6fdff796aa20aa2e",
         "version" : "0.9.1-swift-mitm.1"
       }
     },
