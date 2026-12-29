@@ -1,0 +1,15 @@
+name: Feature request
+description: Suggest a change to swift-mitm.
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What would you like to do?
+      description: Describe what you need and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What change would help?
+      description: Share an idea or a short example.

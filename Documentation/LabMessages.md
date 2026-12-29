@@ -1,6 +1,6 @@
 # Inspect a gRPC health check and a fragmented WebSocket echo
 
-Keep the [local lab](LocalLab.md) running. In the same shell, use Python 3.13 and curl with HTTP/2 support.
+Keep the [local lab](LocalLab.md) running. In the same shell, use Python 3.12 and curl with HTTP/2 support.
 
 Install the peer packages in the temporary lab directory. Both servers bind to ephemeral loopback ports and present the lab origin certificate. Both clients use the proxy at `127.0.0.1:8080` and trust the lab CA.
 
@@ -72,11 +72,11 @@ PY
 cat "$LAB_DIR/inspection.log"
 ```
 
-| Exchange | Client output | Proxy transcript after drain |
+| Exchange | Client output | Proxy transcript before shutdown |
 |---|---|---|
 | Native gRPC | `HTTP/2 200`, trailer `grpc-status: 0` and `health 00000000020801` (SERVING) | Request and response inspection lines ending in `grpc event` |
 | WebSocket | `echo hello` | `webSocket event` and `webSocketMessage decodedBytes=5` for the reassembled message and its echo |
 
 The lab has no protobuf schema, so expect a `diagnostic` after each gRPC message in each representation. The console reports framing and status events without decoding protobuf fields.
 
-The proxy retires its initial HTTP/1.1 origin connection before forwarding the upgrade on a fresh connection. The WebSocket server may log an opening handshake failure on that first connection. Require both the echo and the inspection records. Return to [stop and clean up](LocalLab.md#stop-and-clean-up) to drain the transcript and remove the temporary environment, response and keys.
+The proxy retires its initial HTTP/1.1 origin connection before forwarding the upgrade on a fresh connection. The WebSocket server may log an opening handshake failure on that first connection. Require both the echo and the inspection records. Return to [stop and clean up](LocalLab.md#stop-and-clean-up) to stop the processes and remove the temporary environment and keys.

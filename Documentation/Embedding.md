@@ -1,10 +1,15 @@
 # Embed semantic inspection
 
-Link both `SwiftMITM` and `SwiftMITMInspection` in your executable target; [InterceptionLab's manifest](../Examples/InterceptionLab/Package.swift) shows the product declarations. The transport product captures raw protocol events. The inspection product receives full observation bytes before raw capture-retention limits and emits semantic events on its own bounded worker.
+Link `SwiftMITM` and `SwiftMITMInspection` as shown in the [example manifest](../Examples/InterceptionLab/Package.swift). The inspector receives TCP body bytes before capture limits apply. It decodes messages on a separate worker.
 
 ## Wire one session
 
-This complete executable runs a loopback explicit proxy for 30 seconds and reports capture-head and SSE-message counts after shutdown. Supply an existing matching interception CA certificate and key as its first two arguments. An optional third argument is a binary `google.protobuf.FileDescriptorSet`; omit it for SSE and schema-free observation. Configure your controlled client to use port 8081 and trust the interception CA during the session.
+This example listens on loopback for 30 seconds. It counts request heads and SSE messages.
+
+1. Put the example in an executable target that uses `@main`. Use a filename such as `InspectionDemo.swift`.
+2. Pass the matching CA certificate and private key file paths as the first two arguments, in that order.
+3. For protobuf fields, pass a binary `google.protobuf.FileDescriptorSet` path as the third argument. Omit it for SSE.
+4. When you see `listening=8081`, direct your test client to the proxy. The client must trust the interception CA.
 
 ```swift
 import Foundation
@@ -80,24 +85,37 @@ struct InspectionDemo {
 }
 ```
 
-This executable keeps default egress restrictions and system-root origin verification. For the private HTTPS origin in the [local lab](LocalLab.md), explicitly supply `EgressPolicy(allowInternal: true)` and an `UpstreamPolicy` containing that origin's PEM trust root when constructing the proxy. The client still needs the interception CA. Do not disable verification to make a private origin work.
+The example keeps the default egress restrictions and system roots. For the private HTTPS origin in the [local lab](LocalLab.md), explicitly supply `EgressPolicy(allowInternal: true)` and an `UpstreamPolicy` containing that origin's PEM trust root when constructing the proxy. The client still needs the interception CA. Do not disable verification to make a private origin work.
 
-The callbacks only increment protected counters; they perform no file I/O or blocking asynchronous bridge. Replace them with your application's bounded event handoff when retaining observations. `captureBodyLimit: 0` does not disable semantic inspection. Output counts describe observed events; `complete=false` means the observation history is incomplete even when the client succeeded.
+The callbacks increment protected counters. If you keep observations, limit the bytes and events your app queues. `captureBodyLimit: 0` does not disable semantic inspection. If you see `complete=false`, the history is incomplete even if the client succeeded.
 
 ## Load and retain a schema
 
-Generate the descriptor set with the protobuf compiler in your own build pipeline, including imported definitions. `ProtobufSchemaRegistry.load(descriptorBytes:)` admits and validates it, computes its digest, and returns an immutable snapshot. Keep that snapshot in `InspectionConfiguration(schema:)` for the inspector that should use it. Loading or selecting a different registry snapshot does not mutate an existing inspector's configuration.
+Generate the descriptor set with the protobuf compiler. Include imported definitions. Call `ProtobufSchemaRegistry.load(descriptorBytes:)` to validate the descriptors and obtain an immutable snapshot.
 
-The supported schema subset is proto2/proto3 messages, enums, maps, oneofs and service method input/output mappings. Editions, extensions, uninterpreted options and unsupported features fail explicitly. A message body without a usable schema can still produce gRPC framing/status observations; missing field interpretation is reported as `schemaUnavailable`.
+Pass the snapshot and the required budget to `InspectionConfiguration(budget:schema:)`. A new snapshot does not update a running inspector. Create a new inspector to use it.
 
-`ProtobufSchemaLimits` defaults to 4 MiB descriptors, 128 files, 10,000 fields and depth 32. `ProtobufSchemaSnapshot.decode` has separate message/node/depth limits and requires a message name. The registry retains its current snapshot; old snapshots remain alive while consumers hold them. At most four live snapshots can be admitted by one registry. Release obsolete inspectors and snapshots before loading more versions.
+| Schema resource | Default |
+|---|---|
+| Descriptor data | 4 MiB |
+| Files | 128 |
+| Fields | 10,000 |
+| Depth | 32 |
+
+A registry permits four live snapshots. It retains the current snapshot. Release obsolete inspectors and snapshots before loading another version. `ProtobufSchemaSnapshot.decode` requires a message name and has separate message, node and depth limits.
+
+The decoder supports proto2 and proto3 messages, enums, maps, oneofs and service method mappings. Editions, extensions and uninterpreted options fail explicitly. Without a usable schema, framing and status remain available. Field decoding reports `schemaUnavailable`.
 
 ## Own failures and shutdown
 
-Configuration errors throw at construction. Descriptor admission and parsing errors throw while loading, before a replacement inspector is created. Malformed streamed content, unsupported coding and observation-budget exhaustion produce `InspectionEvent.Payload.diagnostic` events; inspect their typed payload rather than treating an HTTP success as proof of complete decoding.
+Configuration and schema errors throw before you start inspection. For malformed content or unsupported coding, read the typed `InspectionEvent.Payload.diagnostic`. If the loss queue fills, individual diagnostics can be missing. Check `observationLossDetected` even when no diagnostic arrived.
 
-Stop the proxy before draining observation work. `drain()` waits for admitted work without stopping admission; it returns a report on timeout or cancellation. Inspect `drained`, `callbackInFlight` and `observationLossDetected`. Then call `shutdown()` to stop admission and release queued/session state; shutdown may discard pending observation work, so it is not a substitute for a successful drain when completeness matters. Sinks must remain responsive throughout this sequence. The application owns final persistence and its own queued copies.
+1. Stop the proxy so it cannot send more observations.
+2. Await `drain()` while the sink can still accept callbacks. A timeout or cancellation returns a report.
+3. Check `drained`, `callbackInFlight` and `observationLossDetected`. Mark incomplete observations before releasing their storage.
+4. Await `shutdown()`. This stops admission and can discard queued work.
+5. Finish writing any copies your app kept.
 
-The same `ResourceAdmissionController` is passed to both proxy and inspection budget. This shares configured admission accounting; it does not measure process RSS or account for native decoder workspace. See [Inspection limits](Inspection.md#feature-and-compatibility-limits), [Lifecycle](../Sources/SwiftMITM.docc/LifecycleAndConcurrency.md) and [Security](../Sources/SwiftMITM.docc/SecurityModel.md).
+The example passes one `ResourceAdmissionController` to the proxy and the inspection budget. See [inspection limits](Inspection.md#inspection-limits), [TCP lifecycle](../Sources/SwiftMITM.docc/LifecycleAndConcurrency.md) and [security](../Sources/SwiftMITM.docc/SecurityModel.md).
 
-For controls, replay and HAR, follow [Active debugging](ActiveDebugging.md) and the public [InterceptionLab implementation](../Examples/InterceptionLab/Sources/InterceptionLab/InterceptionLab.swift). These remain explicit host actions; semantic observations do not automatically edit or replay traffic.
+Inspection alone does not edit or replay traffic. See [active debugging](ActiveDebugging.md) and the [example implementation](../Examples/InterceptionLab/Sources/InterceptionLab/InterceptionLab.swift).

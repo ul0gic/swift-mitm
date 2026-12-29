@@ -1,6 +1,6 @@
 # Changelog
 
-All notable SwiftMITM changes are recorded here. The project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
+This file lists changes to swift-mitm. The project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## 0.3.0 - 2026-12-29
 
@@ -12,7 +12,8 @@ All notable SwiftMITM changes are recorded here. The project follows [Keep a Cha
 ### Changed
 
 - Replace the vendored HTTP/1 codec and C parser with a Swift codec that preserves header and trailer value bytes.
-- Accept only HTTP/1.0 and HTTP/1.1 in the codec. End HTTP parsing on every 101 response. Reject upgrade requests whose transfer coding does not end in `chunked` when Transfer-Encoding is present.
+- Accept only HTTP/1.0 and HTTP/1.1 in the codec. End HTTP parsing on every 101 response.
+- Reject upgrade requests with `Transfer-Encoding` unless the last coding is `chunked`.
 - Resolve four versioned transport forks for both TCP and HTTP/3 consumers.
 
 ### Fixed

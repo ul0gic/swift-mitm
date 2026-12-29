@@ -1,25 +1,27 @@
 # SwiftMITM 0.3.0
 
-swift-mitm now includes experimental HTTP/3 capture over QUIC. Start the HTTP/3 listener separately from the TCP proxy.
-
-## HTTP/3 on macOS 27
-
-Use `HTTP3ProxyServer` in the `SwiftMITM` product for one HTTPS origin in an isolated lab. Direct a test client you control to the listener’s loopback UDP port. The listener checks the client’s server name when present, verifies the origin certificate and checks each request authority.
-
-- Read ordered fields, duplicate headers and trailers from `HTTP3Event`.
-- Use `onBody` for the full byte stream or `captureBodyLimit` for a prefix. Body events report counts by default.
-- Handle `requestStopped` separately from response completion. An origin can stop an upload and still return a complete response.
-
-HTTP/3 events do not enter HTTP controls, semantic inspection, replay or HAR export. The listener’s byte budget controls admission. Native transport buffers and any history your app keeps also use memory.
-
-## HTTP/1 and WebSocket
-
-A native Swift codec replaces the vendored HTTP/1 codec and C parser. It preserves header and trailer value bytes. It accepts HTTP/1.0 and HTTP/1.1 only. Every 101 response ends HTTP parsing on that connection.
-
-The proxy now forwards the first WebSocket frame immediately when it arrives with the 101 response. Previously, the frame could wait for another read.
+swift-mitm adds experimental HTTP/3 capture over QUIC for one HTTPS origin. The existing TCP proxy continues to handle HTTP/1.1 and HTTP/2.
 
 ## Upgrade from 0.2.6
 
-Use Swift tools 6.4 and macOS 26 or later. Keep your existing `ProxyServer` setup for TCP. Guard HTTP/3 calls on macOS 26. SwiftPM resolves four transport forks even if your app uses only TCP.
+Keep your existing `ProxyServer` setup. The package requires Swift tools 6.4 and macOS 26 or later. HTTP/3 requires macOS 27 or later.
 
-[Add the package](https://github.com/ul0gic/swift-mitm/blob/0.3.0/Sources/SwiftMITM.docc/GettingStarted.md#add-the-package) · [Configure HTTP/3](https://github.com/ul0gic/swift-mitm/blob/0.3.0/Sources/SwiftMITM.docc/HTTP3.md)
+SwiftPM resolves [four transport forks](https://github.com/ul0gic/swift-mitm/blob/0.3.0/Sources/SwiftMITM.docc/GettingStarted.md#add-the-package) even for TCP-only apps. Check for source or version conflicts if your app depends on these packages directly.
+
+## HTTP/3 capture
+
+Start [`HTTP3ProxyServer`](https://github.com/ul0gic/swift-mitm/blob/0.3.0/Sources/SwiftMITM.docc/HTTP3.md) separately in an isolated lab. Direct your test client to its loopback UDP port. Both listeners use the same `SwiftMITM` product.
+
+- Read ordered fields, duplicate headers and trailers from `HTTP3Event`.
+- Inspect every chunk with `onBody` or retain a prefix with `captureBodyLimit`. Body events report counts by default.
+- Handle `requestStopped` separately from response completion. An origin can stop an upload and still return a complete response.
+
+The listener verifies the origin certificate and checks each request authority. If the client supplies a server name, the listener rejects a mismatch before TLS key agreement. Its byte budget controls admission. Native buffers and app storage also use memory.
+
+HTTP controls, semantic inspection, replay and HAR export remain available for TCP only.
+
+## HTTP/1 and WebSocket
+
+The new Swift codec preserves header and trailer value bytes. It accepts HTTP/1.0 and HTTP/1.1. Upgrade requests with `Transfer-Encoding` must end the coding list with `chunked`. Every 101 response ends HTTP parsing.
+
+When a WebSocket frame arrives with the 101 response, the proxy now forwards the frame immediately. Previously, the frame could wait for another read.

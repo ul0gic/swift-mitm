@@ -1,8 +1,8 @@
 # Security Model
 
-Treat SwiftMITM as a privileged interception engine. Authorization, listener access control, forwarding topology, sensitive-data handling, and trust UX belong to the embedding application.
+Your app authorizes access to the proxy, manages client trust and protects captured traffic.
 
-## Secure defaults
+## TCP defaults
 
 | Boundary | Default | Explicit opt-in and consequence |
 | --- | --- | --- |
@@ -12,25 +12,31 @@ Treat SwiftMITM as a privileged interception engine. Authorization, listener acc
 | Origin egress | Internal, loopback, link-local, unspecified, and other special-purpose addresses denied | `EgressPolicy(allowInternal: true)` permits local and private services. |
 | HTTP and opaque payload capture | Metadata only | Positive limits expose retained payload bytes to the sink. |
 
-Additional upstream roots augment the system trust store. The proxy filters DNS answers before intercepted TLS and raw connection attempts and checks the connected peer address again after dialing.
+Additional roots extend trust for this proxy only. The proxy filters DNS answers before connecting and checks the peer address after it connects.
+
+## HTTP/3 boundaries
+
+Use <doc:HTTP3> only with a client and origin you control in an isolated lab. The listener accepts a numeric loopback address only. The route fixes one HTTPS authority and one UDP destination. The listener verifies the origin certificate and checks each request authority.
+
+If the client supplies a server name, the listener rejects a mismatch before TLS key agreement. A client can omit the name. Custom origin roots replace system roots for this listener. See <doc:CertificateAuthorityAndTrust>.
+
+A zero body limit still exposes headers, trailers and counts. If you configure `onBody`, the callback receives all body bytes. Treat those bytes as sensitive even if your app stores no history.
 
 ## Deploy transparent ingress safely
 
-`allowNonLoopbackBind` and `TrustedPeerPolicy` solve different problems. The first permits a bind address; the second admits the direct TCP peer that provides PROXY v2 metadata. A non-loopback listener is not trusted merely because it is reachable, and a source address inside the PROXY header is not used to establish trust.
+`allowNonLoopbackBind` and `TrustedPeerPolicy` solve different problems. The first permits a bind address. The second checks the direct TCP peer that supplies the metadata. The proxy never accepts the claimed source address as proof of trust.
 
 Use the narrowest literal-address or CIDR policy that reaches the local host or guest forwarder. Rejecting an untrusted peer happens before accepting its claimed destination. The package does not install redirect rules, run a privileged helper, configure a guest forwarder, or authenticate a host-network listener. Those are application and deployment responsibilities.
 
 The trusted PROXY v2 destination supplies the upstream route. TLS SNI can select the upstream TLS name and intercepted leaf identity. The transparent classifier forwards TLS opaquely when it detects ECH or the client's ALPN list contains no supported protocol. A mixed offer containing `h2` or `http/1.1` remains eligible for interception, as does a ClientHello without an ALPN extension.
 
-## Bound resources and setup time
+## TCP setup and capture limits
 
 Transparent PROXY metadata is bounded to 4 KiB and 5 seconds by default. Application classification is bounded to 64 KiB and 1 second. `ProxyTimeoutPolicy` defaults to 10 seconds for upstream connection setup, 10 seconds for TLS handshakes, and 5 seconds for initial HTTP/2 SETTINGS. Invalid limits and deadlines are rejected by failable configuration initializers.
 
-HTTP bodies, WebSocket frames, and opaque data have distinct retained-byte limits from forwarding. `0` retains metadata only. Opaque counts remain complete even when no opaque bytes are retained. SwiftMITM preserves streaming backpressure instead of accumulating unbounded payloads or sink work.
+The body limit applies to each HTTP direction and each WebSocket frame. Opaque data has a separate limit. Zero keeps counts without payloads. Captured headers can still contain credentials. See <doc:CaptureEvents>.
 
 ## Application responsibilities
-
-The embedding application must:
 
 - Establish that the operator is authorized to intercept the selected clients and destinations.
 - Protect, persist, install, and remove CA material through an explicit user-controlled workflow.
@@ -39,19 +45,14 @@ The embedding application must:
 - Bound, redact, encrypt, retain, and delete capture events according to its policy.
 - Keep payloads, credentials, cookies, authorization headers, CA private keys, and personal data out of logs and diagnostics.
 
-SwiftMITM intentionally provides no UI, Keychain policy, system-proxy modification, redirect-rule installation, privileged-helper lifecycle, capture database, analytics, or remote control plane. HAR export can redact configured sensitive fields; the host remains responsible for raw capture and stored exports.
+The package does not change system trust, install forwarding rules or store captures. HAR export can redact configured fields. Review the export before you share it.
 
-## Capture is observational
+## Limits of observation
 
-Structured capture and opaque metadata observe forwarded traffic. They are not application-firewall or access-control decisions. Do not base access control on an event that arrives after forwarding has begun.
+Do not use capture events for access control. Forwarding can begin before your app receives the event.
 
-## Protocol limits
-
-- Use the experimental <doc:HTTP3> listener only in an isolated lab. It verifies the origin certificate and checks the request authority. It rejects a mismatched server name before TLS key agreement.
-- No `h2c` upgrade. Prior-knowledge HTTP/2 requires an explicitly authorized destination.
-- No ECH decryption or general opaque-protocol decoding
-- HTTP/2 WebSocket capture requires origin-enabled extended `CONNECT`; malformed candidates affect only their paired stream
-- Raw capture preserves compressed bytes; optional `SwiftMITMInspection` decodes supported WebSocket `permessage-deflate`, gzip, deflate, and Brotli representations under separate observation limits
-- Certificate pinning can prevent interception and is not bypassed
-
-Any broader listener, internal egress, disabled origin verification, expanded capture, or decoded-content path requires its own explicit authorization and resource policy.
+- The proxy does not support `h2c` upgrade. Prior-knowledge HTTP/2 requires an authorized destination.
+- The proxy does not decrypt ECH or decode arbitrary opaque protocols.
+- HTTP/2 WebSocket capture requires the origin to enable extended CONNECT. A malformed upgrade affects the paired stream.
+- Raw capture preserves compressed bytes. `SwiftMITMInspection` can decode supported WebSocket `permessage-deflate`, gzip, deflate and Brotli data under separate limits.
+- Certificate pinning can prevent interception.

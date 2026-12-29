@@ -1,6 +1,6 @@
 # Certificate Authority and Trust
 
-Keep certificate creation, persistence, trust installation, and TLS interception as separate responsibilities.
+Give the authorized client the public CA certificate. Keep the private key with the proxy. Configure origin trust separately.
 
 ## Overview
 
@@ -8,9 +8,9 @@ Keep certificate creation, persistence, trust installation, and TLS interception
 
 ``CertificateAuthority/generate(commonName:)`` returns a ``GeneratedAuthority`` containing the live authority, its P-256 private key PEM, and its self-signed root certificate PEM.
 
-Persist the key and certificate as one identity. Protect the private key as a credential: do not log it, put it in source control, store it in defaults, or write it to an unprotected file. SwiftMITM does not choose a persistence mechanism and does not interact with Keychain.
+Persist the key and certificate as one identity. Keep the private key out of logs, source control, user defaults and unprotected files. SwiftMITM does not choose a persistence mechanism and does not interact with Keychain.
 
-The embedding application owns the user-facing trust workflow. It must explain the interception scope, obtain authorization, install the root into the appropriate client or system trust context, and remove that trust when the feature is no longer authorized.
+Explain which traffic your app will inspect. Obtain authorization before adding the root to the client trust store. Remove that trust when authorization ends.
 
 ### Restore at the public boundary
 
@@ -27,20 +27,29 @@ The embedding application owns the user-facing trust workflow. It must explain t
 | ``CertificateAuthorityRestorationError/certificateExpired`` | The certificate validity interval has ended. |
 | ``CertificateAuthorityRestorationError/certificateSignatureInvalid`` | The certificate's self-signature is invalid. |
 
-Passing only `privateKeyPEM` creates a new self-signed root with the default subject. That path can produce a working authority but is not a replacement for restoring the exact certificate already installed by users. Persist and restore `certificatePEM` whenever trust must survive an application restart.
+If you pass only `privateKeyPEM`, the initializer creates a new self-signed root with the default subject. To restore the certificate your clients already trust, pass both PEM values.
 
 ### Understand issued host identities
 
-SwiftMITM issues a 397-day leaf identity for each intercepted target. DNS hosts receive DNS SANs, and IPv4 and IPv6 literals receive IP-address SANs. An intercepted client's SNI supplies the upstream TLS name and the downstream leaf identity. When SNI is absent, explicit `CONNECT` uses its authority and trusted transparent ingress uses the PROXY v2 destination. SNI leaves the physical upstream route intact.
+The proxy issues leaf certificates for 397 days. It uses DNS names or IP addresses in the subject alternative name extension.
 
-When controlled HTTP/1.1 reconnects to the same origin, it retains the inspected TLS name. A rule that remaps the request to another authority uses that authority's identity for upstream TLS. The 0.2.3 release can lose the inspected name on a same-origin reconnect.
+On TCP, the client's SNI selects the origin TLS name and the name on the leaf certificate. Without SNI, explicit CONNECT uses the tunnel authority. Trusted transparent ingress uses the PROXY v2 destination. SNI does not change the network route.
 
-Each running proxy keeps at most 256 completed leaf identities and 256 distinct pending mints. Requests for the same host share one in-flight mint, and cache-miss cryptography runs outside SwiftNIO event loops. Stopping the proxy releases this per-run TLS state.
+When controlled HTTP/1.1 reconnects to the same origin, the proxy keeps the selected TLS name. A rule that maps the request to another authority changes the name for origin TLS.
 
-### Keep upstream and downstream trust distinct
+Each running ``ProxyServer`` caches up to 256 leaf identities and allows 256 pending certificate requests for distinct hosts. Requests for the same host share the work. A worker creates certificates outside the event loops. Stopping the proxy releases this state.
 
-The generated CA establishes trust between the authorized client and SwiftMITM. ``ProxyServer/UpstreamPolicy`` separately controls how SwiftMITM authenticates origins.
+On HTTP/3, ``HTTP3ProxyServer`` creates a leaf certificate for the fixed route at startup. It rejects a different server name before TLS key agreement.
 
-Upstream verification is enabled by default. `additionalTrustRootsPEM` augments the system roots for private or test origins; it does not replace them. Setting `verifyCertificate` to `false` disables origin identity protection and should be limited to an explicitly controlled environment.
+### Choose origin trust roots
 
-Certificate pinning remains effective. SwiftMITM does not bypass a client that requires a specific origin certificate or public key.
+Both listeners use system roots by default. They handle private roots differently.
+
+| Listener | Setting | Effect |
+|---|---|---|
+| TCP | `additionalTrustRootsPEM` on ``ProxyServer/UpstreamPolicy`` | Adds certificates to the roots the proxy trusts for this connection policy. |
+| HTTP/3 | `customPEM` on ``HTTP3TrustRoots`` | Replaces the system roots for this listener. Supply a nonempty list of PEM certificates. |
+
+Neither setting changes system trust. Keep origin verification enabled. On TCP, setting `verifyCertificate` to `false` removes origin identity protection.
+
+A client that pins the origin certificate or public key can reject the proxy certificate.

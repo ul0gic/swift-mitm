@@ -1,0 +1,25 @@
+name: Bug report
+description: Report unexpected behavior in swift-mitm.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, private keys or sensitive traffic.
+        Report vulnerabilities privately through our [security policy](https://github.com/ul0gic/swift-mitm/security/policy).
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Describe what went wrong and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How can we reproduce it?
+      description: List the steps or provide a minimal code sample.
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include your swift-mitm, Swift and macOS versions.

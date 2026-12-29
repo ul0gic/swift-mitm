@@ -1,18 +1,31 @@
-# SwiftMITM documentation
+# swift-mitm documentation
 
-Choose the guide for the task you are implementing. `SwiftMITM` owns transport, capture, HTTP controls, replay, and HAR export; `SwiftMITMInspection` adds semantic observations.
+Use `SwiftMITM` for both TCP and QUIC. Add `SwiftMITMInspection` to decode messages from TCP traffic.
+
+## Start here
 
 | Task | Guide |
 |---|---|
-| Run a proxy against a temporary HTTPS origin | [Local lab](LocalLab.md) |
-| Integrate the package and manage listener lifecycle | [Getting started](../Sources/SwiftMITM.docc/GettingStarted.md) |
-| Observe HTTP/3 for one controlled origin on macOS 27 | [HTTP/3](../Sources/SwiftMITM.docc/HTTP3.md) |
-| Wire semantic inspection and load protobuf descriptors | [Embedding](Embedding.md) |
-| Understand the inspection console and supported protocols | [Inspection](Inspection.md) |
-| Pause/edit a request, replay it, or export HAR | [Active debugging](ActiveDebugging.md) |
-| Persist CA identity and configure separate trust inputs | [Certificate authority and trust](../Sources/SwiftMITM.docc/CertificateAuthorityAndTrust.md) |
-| Consume capture events without losing ordering or blocking forwarding | [Capture events](../Sources/SwiftMITM.docc/CaptureEvents.md) |
-| Own event loops and stop the package cleanly | [Lifecycle and concurrency](../Sources/SwiftMITM.docc/LifecycleAndConcurrency.md) |
-| Review deployment boundaries and host responsibilities | [Security model](../Sources/SwiftMITM.docc/SecurityModel.md) |
+| Try a capture with temporary certificates and an HTTPS server | [Local lab](LocalLab.md) |
+| Add gRPC and WebSocket traffic to the lab | [Lab messages](LabMessages.md) |
+| Print capture events as JSON Lines with your own CA | [FirstCapture](../Examples/FirstCapture/README.md) |
+| Install the package and choose a TCP listener | [Getting started](../Sources/SwiftMITM.docc/GettingStarted.md) |
+| Upgrade an existing app | [Migration](../Sources/SwiftMITM.docc/Migration.md) |
 
-[FirstCapture](../Examples/FirstCapture/README.md) is the small JSON Lines consumer. [InterceptionLab](../Examples/InterceptionLab/) demonstrates both products, a breakpoint, replay, and export through public APIs. The DocC [module index](../Sources/SwiftMITM.docc/SwiftMITM.md) groups the core API symbols.
+## Capture and inspect traffic
+
+| Task | Guide |
+|---|---|
+| Match TCP events, count bytes and handle failures | [Capture events](../Sources/SwiftMITM.docc/CaptureEvents.md) |
+| Capture HTTP/3 for one origin on macOS 27 or later | [HTTP/3](../Sources/SwiftMITM.docc/HTTP3.md) |
+| Configure HTTP/3 capacity and diagnose refusals | [HTTP/3 limits](../Sources/SwiftMITM.docc/HTTP3Limits.md) |
+| Read SSE, gRPC and WebSocket messages | [Inspection](Inspection.md) |
+| Connect the inspector and load protobuf descriptors | [Embedding](Embedding.md) |
+| Pause and edit a request, replay a GET or export HAR | [Active debugging](ActiveDebugging.md) |
+
+## Operate the proxy
+
+- [Create and restore a certificate authority](../Sources/SwiftMITM.docc/CertificateAuthorityAndTrust.md)
+- [Manage TCP event loops and shutdown](../Sources/SwiftMITM.docc/LifecycleAndConcurrency.md)
+- [Review trust boundaries and app responsibilities](../Sources/SwiftMITM.docc/SecurityModel.md)
+- [Look up public types in the module index](../Sources/SwiftMITM.docc/SwiftMITM.md)

@@ -2,12 +2,7 @@
 
 ## Supported versions
 
-| Version | Supported |
-| --- | --- |
-| `0.2.x` | Yes |
-| Earlier versions | No |
-
-The latest tagged minor line and `main` receive security fixes. Published patch versions are listed in the [changelog](CHANGELOG.md).
+Security fixes apply to `main` and the minor version line of the [latest tagged release](https://github.com/ul0gic/swift-mitm/releases/latest). Earlier minor lines no longer receive fixes. See the [changelog](CHANGELOG.md) for individual versions.
 
 ## Reporting a vulnerability
 
@@ -15,8 +10,8 @@ Report vulnerabilities through [GitHub private vulnerability reporting](https://
 
 If private reporting is unavailable, open a public issue containing no vulnerability details and request a private contact channel. A maintainer will coordinate validation, remediation, and disclosure timing with the reporter.
 
-Security reports should identify the affected revision and describe the impact, prerequisites, and a minimal non-sensitive reproduction. High-value reports include trust bypasses, egress-policy bypasses, remotely triggerable crashes or unbounded allocation, private-key exposure, and shutdown behavior that leaves interception channels active.
+Identify the affected revision, prerequisites and impact. Include a minimal reproduction with synthetic data. Report failures of trust or egress checks, private-key exposure, remotely triggered crashes, unbounded allocation or channels that remain active after shutdown.
 
 ## Scope
 
-SwiftMITM is an authorized interception engine. Certificate installation, CA-key storage, captured-data handling, client proxy configuration, listener exposure after non-loopback opt-in, and use authorization are consumer responsibilities unless the defect is caused by SwiftMITM violating its documented contract.
+Your app manages authorization, CA installation and key storage, client settings, listener access and captured data. Report any failure by swift-mitm to enforce its [documented boundaries](Sources/SwiftMITM.docc/SecurityModel.md).

@@ -1,47 +1,54 @@
 # Capture HTTP/3 traffic for one origin
 
-Use ``HTTP3ProxyServer`` in the `SwiftMITM` module on macOS 27 or later. This experimental listener uses QUIC over UDP. The standard ``ProxyServer`` handles TCP only.
+Use ``HTTP3ProxyServer`` on macOS 27 or later. It listens for QUIC over UDP. The TCP listener, ``ProxyServer``, cannot receive this traffic.
 
-> Important: Use the listener only in an isolated lab with a client and origin you control. If the client supplies a server name, the listener rejects a mismatch before TLS key agreement. A client can omit the name. The listener verifies the origin certificate and checks the authority on each request.
+> Important: Use this experimental listener only in an isolated lab with a client and origin you control. Keep the CA private key on the proxy host.
 
 ## Configure the route
 
-1. Create an ``HTTP3FixedRoute``. For the HTTPS authority, include the host and port. For the UDP destination, supply a numeric IP address and port in ``CapturedNetworkEndpoint``.
-2. Pass the route to ``HTTP3Configuration``. The default egress policy denies connections to internal addresses.
-3. If the origin uses a private CA, set `upstreamTrust` to `customPEM` with the trusted certificates. These certificates replace the system roots for this listener.
-4. Add the public certificate of your interception CA to a dedicated trust store on the test client. Keep the private key on the proxy host.
-5. Create the server with the configuration, your ``CertificateAuthority`` and an event callback.
-6. Call `start()` and wait for the server to return the loopback port.
+The HTTPS authority identifies the origin. The UDP destination tells the listener where to send packets. The loopback port tells the client where to send them. These ports can differ.
+
+1. Create an ``HTTP3FixedRoute`` with the HTTPS host and port. Supply a numeric destination IP address and port in ``CapturedNetworkEndpoint``.
+2. Pass the route to ``HTTP3Configuration``. The default egress policy denies internal destinations.
+3. If your origin uses a private CA, supply its trusted certificates in `upstreamTrust`. The `customPEM` option replaces the system roots for this listener.
+4. Add only the public interception CA certificate to the test client's dedicated trust store.
+5. Create the server with the configuration, your ``CertificateAuthority`` and an `onEvent` callback.
+6. Await `start()`. By default, it binds to `127.0.0.1` and returns an available UDP port.
 7. Direct the client's QUIC traffic to that port. Keep the configured HTTPS authority in the request.
 
-The listener handles only the traffic you direct to it. It does not retry requests over TCP or support CONNECT tunnels or datagram relay.
+If the client supplies a server name, the listener rejects a mismatch before TLS key agreement. The client can omit the name. The listener still verifies the origin certificate and checks the authority on every request.
 
-Check the negotiated protocol on the client. Some browsers use TCP when the certificate chains to a private root, even if the client trusts that root. A successful page load alone does not confirm HTTP/3.
+## Confirm the client used HTTP/3
 
-## Read the events
+Check that the client negotiated `h3` and that your callback received a `requestHead` for the route. Some browsers use TCP with a private root, even when they trust it. A successful page load alone does not confirm HTTP/3.
 
-Group ``HTTP3Event`` values by exchange ID. The listener preserves field order, duplicate names and raw values. Headers and body data can contain sensitive information.
+The listener does not retry over TCP. It does not support CONNECT tunnels, datagram relay, HTTP controls, semantic inspection, replay or HAR export.
 
-By default, each `body` event reports a byte count and contains no body bytes. Set `captureBodyLimit` to include a prefix of each request and response. The limit applies separately to each direction. It does not shorten the body sent to the peer.
+## Match events to an exchange
 
-Use `onBody` to inspect every byte as it arrives, even when `captureBodyLimit` is zero. The callback borrows the full chunk for the duration of the call. Return promptly so forwarding can continue. Your application owns any copies it keeps and decides how long to store them.
+Use the `id` from `requestHead` to group ``HTTP3Event`` values. Body, trailer and completion events carry the same value in ``HTTPBodyObservation/requestID``. Use `direction` to separate the upload from the response.
 
-Each completed request or response produces one `end` event. If the origin stops an upload early, the listener reports `requestStopped` with the number of request bytes it observed. The response can still finish normally. For example, a complete 403 response produces its own `end` event.
+| Event | What to record |
+|---|---|
+| `requestHead`, `responseHead`, `trailers` | Preserve field order, duplicate names and raw value bytes. Informational responses can precede the final response. |
+| `body` | `byteCount` gives the full chunk size. `bytes` contains only the retained part. |
+| `end` | One direction completed. Record its total count and whether capture omitted bytes. |
+| `requestStopped` | The origin stopped an unfinished upload. Keep reading the response. A complete 403 still has its own `end`. |
+| `streamFailure` | The exchange failed or was cancelled. |
+| `connectionFailure` | This ID belongs to a connection failure. Do not treat it as a request ID. Several exchanges can be affected. |
 
-A cancellation or exchange error produces `streamFailure`. A connection error can affect several exchanges. An idle connection can time out without a failure event. HTTP controls, semantic inspection, replay and HAR export do not process HTTP/3 events.
+An idle connection can time out without a failure event.
 
-## Check resource use
+## Choose which bytes to keep
 
-Each QUIC connection reserves 256 KiB. Each exchange reserves one stream slot and 192 KiB. This includes 64 KiB for forwarding and 64 KiB for output in each direction. Eight exchanges on one client connection and one origin connection reserve 2 MiB.
+By default, body events contain counts and no payload. Set `captureBodyLimit` to retain a prefix in each direction. For a nonempty body, a zero limit produces `truncated == true` at completion. Forwarding still uses the full body.
 
-Set `maximumRetainedBytes` to control how much work the listener admits. The default is 64 MiB. You can raise it to 256 MiB. A shared admission controller can refuse work sooner. The listener and controller count the same reservation, so do not add their totals.
+Use `onBody` to inspect every chunk before the prefix limit applies. The callback borrows the bytes for the duration of the call. Return promptly so forwarding can continue. Your app owns any copies it keeps.
 
-Use `usage` to check local reservations. A closed connection can still hold a reservation while QUIC releases its buffers.
-
-Measure process memory separately. QUIC buffers, temporary allocations and any capture history your application keeps also affect memory use.
+See <doc:HTTP3Limits> for capacity, field sizes and refusal errors.
 
 ## Stop the listener
 
-Call `stop()` to refuse new requests and let active exchanges finish. Concurrent calls share a two-second deadline. If you cancel a call, cleanup continues.
+Await `stop()` to refuse new work and let active exchanges finish. Concurrent callers share a two-second deadline. Cancelling a caller leaves cleanup running.
 
-If `stop()` throws `shutdownTimedOut`, call it again to wait for cleanup. A successful call returns zero local usage. To listen again, create a new server.
+If `stop()` throws `shutdownTimedOut`, keep the server and retry later. An immediate retry throws again while cleanup continues. A successful call returns zero local usage. Create a new server to listen again after a stop or a failed start.
