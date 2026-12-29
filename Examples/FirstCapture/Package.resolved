@@ -132,7 +132,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ul0gic/swift-nio-http3.git",
       "state" : {
-        "revision" : "2dc5f95da8d1106dee681db97b0b555bef501efe",
+        "revision" : "3a4522c757291a3b03cf49d004a684c38154e3f1",
         "version" : "0.6.1-swift-mitm.1"
       }
     },
