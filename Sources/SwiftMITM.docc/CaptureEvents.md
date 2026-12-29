@@ -29,7 +29,7 @@ Ordering is guaranteed within one HTTP stream, WebSocket connection, or opaque f
 
 In transparent mode, the physical destination is authoritative for routing. SNI changes TLS identity selection, not the route.
 
-The explicit HTTP forwarding path uses an in-repository codec fork. It maps permitted received header and trailer octets back to equal octets during serialization. It does not preserve original whitespace or complete wire formatting. The raw interception path continues forwarding original HTTP octets.
+The native HTTP/1 codec preserves permitted header and trailer value bytes when it forwards explicit HTTP requests and responses. It can change whitespace and wire formatting. Raw interception forwards the original HTTP bytes.
 
 ## Interpret retained bytes and counts
 

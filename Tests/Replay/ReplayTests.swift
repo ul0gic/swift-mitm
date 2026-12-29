@@ -61,7 +61,8 @@ final class ReplayTests: XCTestCase {
     func testControlledReplayObservesForwardedTrailersBeforeEnd() async throws {
         let edit = HTTPHeaderField(name: "x-edited", value: "yes")
         let rule = HTTPRule(
-            id: "edit-response", match: HTTPRuleMatch(phase: .response),
+            id: "edit-response",
+            match: HTTPRuleMatch(phase: .response),
             action: .editHeaders(remove: [], append: [edit])
         )
         let configuration = try HTTPControlConfiguration(rules: [rule], limits: HTTPControlLimits())
@@ -69,7 +70,11 @@ final class ReplayTests: XCTestCase {
             let request = ReplayRequest(
                 source: ReplaySource(requestID: UUID(), representation: .original),
                 destination: try XCTUnwrap(URL(string: "http://127.0.0.1:\(peer.origin.port)/trailers")),
-                method: "GET", headers: [], body: [], bodyIsComplete: true, useControls: true
+                method: "GET",
+                headers: [],
+                body: [],
+                bodyIsComplete: true,
+                useControls: true
             )
             let sink = ReplayEvents()
             let proxy = peer.proxy
@@ -96,8 +101,8 @@ final class ReplayTests: XCTestCase {
                 XCTAssertEqual(fields, [footer])
             }
             let terminal = Array(sink.events.suffix(2))
-            guard terminal.count == 2, case let .trailers(_, _, fields) = terminal[0], case .end = terminal[1]
-            else { return XCTFail("Replay sink did not receive trailers before its end") }
+            guard terminal.count == 2, case let .trailers(_, _, fields) = terminal[0],
+                  case .end = terminal[1] else { return XCTFail("Replay sink did not receive trailers before its end") }
             XCTAssertEqual(fields, [footer])
         }
     }
@@ -120,7 +125,11 @@ final class ReplayTests: XCTestCase {
             let request = ReplayRequest(
                 source: ReplaySource(requestID: UUID(), representation: .original),
                 destination: try XCTUnwrap(URL(string: "http://127.0.0.1:\(peer.origin.port)/delay")),
-                method: "GET", headers: [], body: [], bodyIsComplete: true, useControls: true
+                method: "GET",
+                headers: [],
+                body: [],
+                bodyIsComplete: true,
+                useControls: true
             )
             let clock = ContinuousClock()
             let proxy = peer.proxy
@@ -158,22 +167,19 @@ final class ReplayTests: XCTestCase {
                 let request = ReplayRequest(
                     source: ReplaySource(requestID: UUID(), representation: .original),
                     destination: try XCTUnwrap(URL(string: "http://127.0.0.1:\(peer.origin.port)/upload")),
-                    method: "POST", headers: [], body: body, bodyIsComplete: true, useControls: true
+                    method: "POST",
+                    headers: [],
+                    body: body,
+                    bodyIsComplete: true,
+                    useControls: true
                 )
                 let proxy = peer.proxy
                 async let replay = proxy.replay(request, responseSink: ReplayEvents())
                 let expectedWireSuffix = Array("\r\n\r\n".utf8) + Array(body.prefix(2))
-                _ = try peer.origin.received.wait { $0.suffix(expectedWireSuffix.count).elementsEqual(expectedWireSuffix) }
-                let observed = try await peer.inspected.wait { events in
-                    events.contains { event in
-                        guard event.direction == .request, event.representation == .effective else { return false }
-                        switch event.payload {
-                        case .end, .diagnostic: return true
-                        default: return false
-                        }
-                    }
-                }
-                let terminal = try XCTUnwrap(observed.last { $0.direction == .request && $0.representation == .effective })
+                _ = try peer.origin
+                    .received
+                    .wait { $0.suffix(expectedWireSuffix.count).elementsEqual(expectedWireSuffix) }
+                let terminal = try await effectiveRequestEnd(peer)
                 let shouldReset = body.count >= 2
                 switch terminal.payload {
                 case .end:
@@ -194,6 +200,22 @@ final class ReplayTests: XCTestCase {
                 }
             }
         }
+    }
+
+    private func effectiveRequestEnd(_ peer: InspectionWire) async throws -> InspectionEvent {
+        let observed = try await peer.inspected.wait { events in
+            events.contains { event in
+                guard event.direction == .request, event.representation == .effective else { return false }
+                switch event.payload {
+                case .end, .diagnostic: return true
+                default: return false
+                }
+            }
+        }
+        return try XCTUnwrap(
+            observed
+                .last { $0.direction == .request && $0.representation == .effective }
+        )
     }
 
     private func assertIncompleteReplay(

@@ -112,7 +112,7 @@ final class HTTP1CodecTests: XCTestCase {
             try channel.writeOutbound(HTTPClientRequestPart.body(.byteBuffer(ByteBuffer(string: "hello"))))
             try channel.writeOutbound(HTTPClientRequestPart.end(nil))
             let expected = isChunked ? "5\r\nhello\r\n0\r\n\r\n" : "hello"
-            XCTAssertEqual(String(decoding: try self.written(channel), as: UTF8.self), expected, "\(codings)")
+            XCTAssertEqual(try self.written(channel), Array(expected.utf8), "\(codings)")
         }
     }
 
@@ -153,7 +153,7 @@ final class HTTP1CodecTests: XCTestCase {
             XCTAssertThrowsError(try server.writeOutbound(body))
             try server.writeOutbound(HTTPServerResponsePart.end(nil))
             let expected = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-            XCTAssertEqual(String(decoding: try self.written(server), as: UTF8.self), expected)
+            XCTAssertEqual(try self.written(server), Array(expected.utf8))
 
             // The length that described the absent body must not leak into the next response's framing.
             let (client, _) = try self.client(awaiting: [method, .GET])

@@ -1,7 +1,6 @@
 import Foundation
 import HTTP3
 import HTTPTypes
-import Logging
 import NIOCore
 import NIOHTTP3
 import NIOPosix
@@ -11,8 +10,6 @@ import X509
 
 @available(macOS 27, *)
 private typealias QUIC = QUICHandler<QUICStreamChannels>
-@available(macOS 27, *)
-private typealias H3 = HTTP3ConnectionHandler<NIOQUIC.QUICStreamCreator, HTTP3ClosureInboundStreamInitializer>
 
 @available(macOS 27, *)
 struct HTTP3Sockets: Sendable {
@@ -40,10 +37,6 @@ struct HTTP3Sockets: Sendable {
 @available(macOS 27, *)
 struct HTTP3Transport: Sendable {
     static let drainTime: Duration = .seconds(2)
-    static let logger = Logger(label: "swift-mitm.http3")
-    static let settings = HTTP3Settings(
-        maximumFieldSectionSize: UInt64(HTTP3Configuration.maximumFieldBytes), h3Datagram: false
-    )
 
     let configuration: HTTP3Configuration
     let local: ResourceAdmissionController
@@ -52,19 +45,17 @@ struct HTTP3Transport: Sendable {
     func bind(_ address: SocketAddress, identity: Authenticator, roots: [Certificate]?) async throws -> HTTP3Sockets {
         guard address != configuration.route.address else { throw HTTP3ProxyError.egressDenied }
         let loop = MultiThreadedEventLoopGroup.singleton.next()
-        let verifier: AsyncVerifier
-        if let roots {
-            verifier = try AsyncVerifier(trustRoots: roots, certificateVerification: .fullVerification, eventLoop: loop)
-        } else {
-            verifier = AsyncVerifier(certificateVerification: .fullVerification, eventLoop: loop)
-        }
+        let verifier = try Self.verifier(roots: roots, on: loop)
         let state = try await loop.submit { NIOLoopBound(Runtime(self), eventLoop: loop) }.get()
         let client: Channel
         do {
             let source = configuration.route.address.ipAddress?.contains(":") == true ? "::" : "0.0.0.0"
             client = try await bindSocket(
-                to: SocketAddress(ipAddress: source, port: 0), loop: loop, state: state,
-                identity: nil, verifier: verifier
+                to: SocketAddress(ipAddress: source, port: 0),
+                loop: loop,
+                state: state,
+                identity: nil,
+                verifier: verifier
             ).get()
         } catch {
             throw HTTP3ProxyError.bindFailed
@@ -72,7 +63,11 @@ struct HTTP3Transport: Sendable {
         do {
             try Task.checkCancellation()
             let server = try await bindSocket(
-                to: address, loop: loop, state: state, identity: identity, verifier: nil
+                to: address,
+                loop: loop,
+                state: state,
+                identity: identity,
+                verifier: nil
             ).get()
             guard let bound = server.localAddress, let port = bound.port, bound != configuration.route.address else {
                 try await Self.closeSocket(server)
@@ -92,64 +87,39 @@ struct HTTP3Transport: Sendable {
     }
 
     private func bindSocket(
-        to address: SocketAddress, loop: EventLoop, state: NIOLoopBound<Runtime>,
-        identity: Authenticator?, verifier: AsyncVerifier?
+        to address: SocketAddress,
+        loop: EventLoop,
+        state: NIOLoopBound<Runtime>,
+        identity: Authenticator?,
+        verifier: AsyncVerifier?
     ) -> EventLoopFuture<Channel> {
-        DatagramBootstrap(group: loop).channelInitializer { socket in
-            loop.makeCompletedFuture {
-                var options: QUICConfiguration
-                if identity != nil {
-                    // The X.509 case selects the in-memory authenticator. NIOQUIC does not read these paths.
-                    options = .forServer(
-                        serverName: configuration.route.host,
-                        authenticationConfiguration: .x509Certificates(certificateChainFilePath: "", privateKeyFilePath: ""),
-                        applicationProtocols: ["h3"]
-                    )
-                    options.initialMaxStreamsBidi = configuration.maximumRequestStreamsPerConnection
-                } else {
-                    options = .forClient(
-                        verificationConfiguration: .x509Certificates(trustRootsFilePath: nil),
-                        applicationProtocols: ["h3"]
-                    )
-                }
-                options.maxDatagramFrameSize = 0
-                options.maxStreamChannelReadBytes = HTTP3Configuration.maximumReadBytes
-                // HTTP/3 drains before the UDP parents receive their shutdown event.
-                options.maxGracefulShutdownDuration = .zero
-                let handler = QUIC(
-                    channel: socket, quicConfiguration: options,
-                    connectionLimits: .perHandler(
-                        activeLimit: configuration.maximumConnections,
-                        handshakeLimit: min(configuration.maximumPendingHandshakes, configuration.maximumConnections)
-                    ),
-                    asyncVerifier: verifier, authenticator: identity, logger: Self.logger,
-                    inboundConnectionInitializer: { channel, creator in
-                        guard identity != nil else { return channel.close() }
-                        return loop.makeCompletedFuture {
-                            try state.value.accept(channel, creator: creator, state: state)
-                        }
-                    },
-                    inboundStreamInitializer: Self.receive,
-                    noMoreConnections: {
+        DatagramBootstrap(group: loop)
+            .channelInitializer { socket in
+                loop.makeCompletedFuture {
+                    let noMoreConnections: @Sendable () -> Void = {
                         if identity == nil { state.value.client = nil }
                     }
-                )
-                try socket.pipeline.syncOperations.addHandler(handler)
-                if identity == nil { state.value.client = handler }
+                    let handler = QUIC(
+                        channel: socket,
+                        quicConfiguration: quicConfiguration(server: identity != nil),
+                        connectionLimits: connectionLimits,
+                        asyncVerifier: verifier,
+                        authenticator: identity,
+                        logger: Self.logger,
+                        inboundConnectionInitializer: { channel, creator in
+                            guard identity != nil else { return channel.close() }
+                            return loop.makeCompletedFuture {
+                                try state.value.accept(channel, creator: creator, state: state)
+                            }
+                        },
+                        inboundStreamInitializer: Self.receive,
+                        noMoreConnections: noMoreConnections
+                    )
+                    try socket.pipeline.syncOperations.addHandler(handler)
+                    if identity == nil { state.value.client = handler }
+                }
             }
-        }.bind(to: address)
-    }
-
-    fileprivate static func receive(_ stream: Channel) -> EventLoopFuture<Void> {
-        stream.eventLoop.flatSubmit {
-            do {
-                guard let parent = stream.parent else { throw HTTP3ProxyError.transportFailure }
-                let h3 = try parent.pipeline.syncOperations.handler(type: H3.self)
-                return h3.inboundStreamReceived(stream)
-            } catch {
-                return stream.eventLoop.makeFailedFuture(error)
-            }
-        }
+            .bind(to: address)
     }
 }
 
@@ -171,9 +141,8 @@ private final class Runtime {
         draining = sockets
         client = nil
         let loop = sockets.listener.eventLoop
-        EventLoopFuture.andAllComplete(
-            [sockets.listener.closeFuture, sockets.client.closeFuture], on: loop
-        ).assumeIsolated().whenComplete { _ in
+        let parents = [sockets.listener.closeFuture, sockets.client.closeFuture]
+        EventLoopFuture.andAllComplete(parents, on: loop).assumeIsolated().whenComplete { _ in
             self.parentsClosed = true
             self.disposed()
         }
@@ -261,8 +230,11 @@ private final class Runtime {
             }
             do {
                 try HTTP3Exchange.install(
-                    on: stream, configuration: transport.configuration, local: transport.local,
-                    onEvent: transport.onEvent, onDisposed: dispose
+                    on: stream,
+                    configuration: transport.configuration,
+                    local: transport.local,
+                    onEvent: transport.onEvent,
+                    onDisposed: dispose
                 ) { source, exchange in
                     pair.open(source, exchange: exchange, state: state)
                 }
@@ -287,13 +259,7 @@ private final class Runtime {
                 try state.value.acceptRequest(stream, pair: pair.value, state: state)
             }
         }
-        var configuration = HTTP3ServerConfiguration.defaults
-        configuration.emitFrames = true
-        let h3 = H3.server(
-            eventLoop: loop, configuration: configuration, settings: HTTP3Transport.settings,
-            streamCreator: creator, logger: HTTP3Transport.logger, inboundRequestStreamInitializer: requests
-        )
-        try channel.pipeline.syncOperations.addHandler(h3)
+        try HTTP3Transport.installServer(on: channel, creator: creator, requests: requests)
     }
 }
 
@@ -385,57 +351,46 @@ private final class Pair {
         guard source.parent?.isActive == true, let client = state.value.client else {
             return loop.makeFailedFuture(HTTP3ProxyError.cancelled)
         }
-        let connection: EventLoopFuture<Channel>
-        if let origin {
-            connection = origin
-        } else {
-            let route = state.value.transport.configuration.route
-            connection = client.createOutboundConnection(
-                serverName: route.host, remoteAddress: route.address,
-                connectionInitializer: { channel, creator in
-                    loop.makeCompletedFuture {
-                        try state.value.admit(channel, destination: route.authority, state: state)
-                        var configuration = HTTP3ClientConfiguration.defaults
-                        configuration.emitFrames = true
-                        let h3 = H3.client(
-                            eventLoop: loop, configuration: configuration, settings: HTTP3Transport.settings,
-                            streamCreator: creator, logger: HTTP3Transport.logger,
-                            inboundPushStreamInitializer: HTTP3ClosureInboundStreamInitializer { $0.channel.close() }
-                        )
-                        try channel.pipeline.syncOperations.addHandler(h3)
-                    }
-                },
-                inboundStreamInitializer: HTTP3Transport.receive
-            ).map { channel, _ in channel }
-            origin = connection
-            connection.assumeIsolated().whenComplete { [weak self] result in
-                switch result {
-                case .failure:
-                    self?.origin = nil
-                case .success(let channel):
-                    channel.closeFuture.assumeIsolated().whenComplete { [weak self] _ in
-                        self?.origin = nil
-                    }
-                }
-            }
-        }
+        let connection = originConnection(client: client, loop: loop, state: state)
         let bound = NIOLoopBound(exchange, eventLoop: loop)
         return connection.flatMap { channel in
             guard source.isActive, !bound.value.failed, state.value.client != nil else {
                 return loop.makeFailedFuture(HTTP3ProxyError.cancelled)
             }
-            do {
-                let h3 = try channel.pipeline.syncOperations.handler(type: H3.self)
-                return h3.createRequestStream { parameters in
-                    let stream = parameters.channel
-                    return stream.setOption(ChannelOptions.autoRead, value: false).flatMapThrowing {
-                        try bound.value.installResponse(on: stream)
-                        return stream
-                    }
+            return HTTP3Transport.openRequest(on: channel, loop: loop, exchange: bound)
+        }
+    }
+
+    private func originConnection(
+        client: QUIC,
+        loop: EventLoop,
+        state: NIOLoopBound<Runtime>
+    ) -> EventLoopFuture<Channel> {
+        if let origin { return origin }
+        let route = state.value.transport.configuration.route
+        let connection = client.createOutboundConnection(
+            serverName: route.host,
+            remoteAddress: route.address,
+            connectionInitializer: { channel, creator in
+                loop.makeCompletedFuture {
+                    try state.value.admit(channel, destination: route.authority, state: state)
+                    try HTTP3Transport.installClient(on: channel, loop: loop, creator: creator)
                 }
-            } catch {
-                return loop.makeFailedFuture(error)
+            },
+            inboundStreamInitializer: HTTP3Transport.receive
+        )
+        .map { channel, _ in channel }
+        origin = connection
+        connection.assumeIsolated().whenComplete { [weak self] result in
+            switch result {
+            case .failure:
+                self?.origin = nil
+            case let .success(channel):
+                channel.closeFuture.assumeIsolated().whenComplete { [weak self] _ in
+                    self?.origin = nil
+                }
             }
         }
+        return connection
     }
 }

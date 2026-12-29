@@ -296,7 +296,11 @@ extension ProxyServer {
         connectionID: UUID
     ) -> EventLoopFuture<Void> {
         inbound.eventLoop.makeCompletedFuture {
-            guard let destination = HTTPForwardTarget(scheme: "https", connectionTarget: target, requestTarget: "/") else {
+            guard let destination = HTTPForwardTarget(
+                scheme: "https",
+                connectionTarget: target,
+                requestTarget: "/"
+            ) else {
                 throw HTTPControlError.invalidConfiguration
             }
             let encoder = BytePreservingHTTPResponseEncoder()

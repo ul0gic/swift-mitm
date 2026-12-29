@@ -87,14 +87,16 @@ final class HARExportTests: XCTestCase {
 
     private func assertHARExport(captured: [CaptureEvent], body: [UInt8], timings: HARExchangeTiming) async throws {
         let requestHead = try XCTUnwrap(capturedRequests(captured).first)
-        let responseHead = try XCTUnwrap(captured.compactMap { event -> CapturedResponseHead? in
-            if case let .responseHead(head) = event {
-                head
-            } else {
-                nil
+        let responseHead = try XCTUnwrap(
+            captured.compactMap { event -> CapturedResponseHead? in
+                if case let .responseHead(head) = event {
+                    head
+                } else {
+                    nil
+                }
             }
-        }
-        .first)
+            .first
+        )
         let exchange = HARExchange(
             representation: .original,
             request: requestHead,

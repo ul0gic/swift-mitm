@@ -351,7 +351,7 @@ extension ProxyServer {
             }
             .connect(host: target.connectionHost, port: target.port)
         if let reservation {
-            connect.flatMap { $0.closeFuture }.whenComplete { _ in reservation.release() }
+            connect.flatMap(\.closeFuture).whenComplete { _ in reservation.release() }
         }
         return enforceSetupDeadline(
             connect,

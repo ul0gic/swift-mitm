@@ -77,32 +77,34 @@ final class HTTP2Origin: @unchecked Sendable {
         tls.applicationProtocols = ["h2"]
         let ssl = try NIOSSLContext(configuration: tls)
         let children = children
-        listener = try boundedWait(ServerBootstrap(group: group)
-            .childChannelInitializer { channel in
-                children.withLockedValue { $0.append(channel) }
-                return channel.eventLoop
-                    .makeCompletedFuture {
-                        try channel.pipeline.syncOperations.addHandler(NIOSSLServerHandler(context: ssl))
-                    }
-                    .flatMap {
-                        channel.configureHTTP2Pipeline(
-                            mode: .server,
-                            connectionConfiguration: .init(),
-                            streamConfiguration: .init()
-                        ) { stream in
-                            let observation = HTTP2StreamPeer()
-                            return stream.eventLoop.makeCompletedFuture {
-                                try stream.pipeline.syncOperations.addHandler(observation)
-                                self.condition.withLock {
-                                    self.streams.append(observation)
-                                    self.condition.broadcast()
+        listener = try boundedWait(
+            ServerBootstrap(group: group)
+                .childChannelInitializer { channel in
+                    children.withLockedValue { $0.append(channel) }
+                    return channel.eventLoop
+                        .makeCompletedFuture {
+                            try channel.pipeline.syncOperations.addHandler(NIOSSLServerHandler(context: ssl))
+                        }
+                        .flatMap {
+                            channel.configureHTTP2Pipeline(
+                                mode: .server,
+                                connectionConfiguration: .init(),
+                                streamConfiguration: .init()
+                            ) { stream in
+                                let observation = HTTP2StreamPeer()
+                                return stream.eventLoop.makeCompletedFuture {
+                                    try stream.pipeline.syncOperations.addHandler(observation)
+                                    self.condition.withLock {
+                                        self.streams.append(observation)
+                                        self.condition.broadcast()
+                                    }
                                 }
                             }
+                            .map { _ in () }
                         }
-                        .map { _ in () }
-                    }
-            }
-            .bind(host: "127.0.0.1", port: 0))
+                }
+                .bind(host: "127.0.0.1", port: 0)
+        )
     }
 
     func stream(_ index: Int) throws -> HTTP2StreamPeer {

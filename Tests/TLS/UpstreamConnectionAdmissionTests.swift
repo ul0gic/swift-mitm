@@ -40,56 +40,10 @@ final class UpstreamConnectionAdmissionTests: XCTestCase {
             proxy = server
             let proxyPort = try await server.start(port: 0)
             let client = ProxyTestClient(group: group)
-            func connectedTunnel() throws -> Channel {
-                let tunnel = try client.openTunnel(proxyPort: proxyPort, originHost: "localhost", originPort: originPort)
-                do {
-                    let tls = try client.installTLS(
-                        on: tunnel,
-                        serverHostname: "localhost",
-                        mitmCACertificatePEM: passThrough ? origin.caCertificatePEM : authority.caCertificatePEM,
-                        applicationProtocols: ["http/1.1"]
-                    )
-                    try boundedWait(tls.installed)
-                    guard try boundedWait(tls.handshake) == "http/1.1" else { throw ProxyTestError.unexpectedALPN }
-                    return tunnel
-                } catch {
-                    tunnel.close(promise: nil)
-                    throw error
-                }
+            let rootPEM = passThrough ? origin.caCertificatePEM : authority.caCertificatePEM
+            try await checkAdmissionCycle(admission: admission, origin: origin, events: events) {
+                try self.connectedTunnel(client, proxyPort: proxyPort, originPort: originPort, rootPEM: rootPEM)
             }
-            func expectRejection(line: UInt = #line) throws {
-                events.reset()
-                do {
-                    let unexpected = try connectedTunnel()
-                    unexpected.close(promise: nil)
-                    XCTFail("Unexpectedly established a TLS connection", line: line)
-                } catch FixtureError.deadlineExceeded {
-                    XCTFail("Timed out waiting for the rejected tunnel to close", line: line)
-                    throw FixtureError.deadlineExceeded
-                } catch {
-                    try events.wait { captured in
-                        captured.contains {
-                            guard case let .connectionFailure(failure) = $0 else { return false }
-                            return failure.reason == .upstreamConnectionFailed
-                        }
-                    }
-                }
-            }
-            let winner = try connectedTunnel()
-            XCTAssertEqual(admission.usage.connections, 2)
-            try expectRejection()
-            try await waitForConnections(2, admission: admission)
-            XCTAssertTrue(winner.isActive)
-            XCTAssertEqual(origin.activeChildChannels.count, 1)
-            try await winner.close().get()
-            try await waitForConnections(0, admission: admission)
-
-            let next = try connectedTunnel()
-            try await next.close().get()
-            try await waitForConnections(0, admission: admission)
-            origin.stop()
-            try expectRejection()
-            try await waitForConnections(0, admission: admission)
             try await server.stop()
         } catch {
             try? await proxy?.stop()
@@ -98,6 +52,74 @@ final class UpstreamConnectionAdmissionTests: XCTestCase {
             throw error
         }
         try await group.shutdownGracefully()
+    }
+
+    private func connectedTunnel(
+        _ client: ProxyTestClient,
+        proxyPort: Int,
+        originPort: Int,
+        rootPEM: String
+    ) throws -> Channel {
+        let tunnel = try client.openTunnel(
+            proxyPort: proxyPort,
+            originHost: "localhost",
+            originPort: originPort
+        )
+        do {
+            let tls = try client.installTLS(
+                on: tunnel,
+                serverHostname: "localhost",
+                mitmCACertificatePEM: rootPEM,
+                applicationProtocols: ["http/1.1"]
+            )
+            try boundedWait(tls.installed)
+            guard try boundedWait(tls.handshake) == "http/1.1" else { throw ProxyTestError.unexpectedALPN }
+            return tunnel
+        } catch {
+            tunnel.close(promise: nil)
+            throw error
+        }
+    }
+
+    private func checkAdmissionCycle(
+        admission: ResourceAdmissionController,
+        origin: TLSOriginServer,
+        events: CaptureEvents,
+        connectedTunnel: () throws -> Channel
+    ) async throws {
+        func expectRejection(line: UInt = #line) throws {
+            events.reset()
+            do {
+                let unexpected = try connectedTunnel()
+                unexpected.close(promise: nil)
+                XCTFail("Unexpectedly established a TLS connection", line: line)
+            } catch FixtureError.deadlineExceeded {
+                XCTFail("Timed out waiting for the rejected tunnel to close", line: line)
+                throw FixtureError.deadlineExceeded
+            } catch {
+                try events.wait { captured in
+                    captured.contains {
+                        guard case let .connectionFailure(failure) = $0 else { return false }
+                        return failure.reason == .upstreamConnectionFailed
+                    }
+                }
+            }
+        }
+        let winner = try connectedTunnel()
+        XCTAssertEqual(admission.usage.connections, 2)
+        try expectRejection()
+        try await waitForConnections(2, admission: admission)
+        XCTAssertTrue(winner.isActive)
+        XCTAssertEqual(origin.activeChildChannels.count, 1)
+        try await winner.close().get()
+        try await waitForConnections(0, admission: admission)
+
+        let next = try connectedTunnel()
+        try await next.close().get()
+        try await waitForConnections(0, admission: admission)
+        origin.stop()
+        try expectRejection()
+        try await waitForConnections(0, admission: admission)
     }
 
     private func waitForConnections(_ count: Int, admission: ResourceAdmissionController) async throws {

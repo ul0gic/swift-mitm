@@ -5,7 +5,8 @@ import SwiftMITM
 
 final class HTTP1ProxyTests: XCTestCase {
     func testTransparentStreamLimitRefusesAnotherClientAndPreservesActiveResponse() async throws {
-        let admission = ResourceAdmissionController(configuration: try ResourceAdmissionConfiguration(maximumStreams: 1))
+        let admission =
+            ResourceAdmissionController(configuration: try ResourceAdmissionConfiguration(maximumStreams: 1))
         try await withHTTP1Proxy(transparent: true, admission: admission) { origin, client, received, sink in
             let request = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
             try boundedWait(client.writeAndFlush(ByteBuffer(string: request)))

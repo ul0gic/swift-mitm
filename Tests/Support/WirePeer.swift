@@ -99,20 +99,22 @@ final class WireOrigin {
         let received = received
         let accepted = accepted
         let children = children
-        listener = try boundedWait(ServerBootstrap(group: group)
-            .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
-            .childChannelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
-            .childChannelInitializer { channel in
-                channel.eventLoop.makeCompletedFuture {
-                    try children.withLockedValue { peers in
-                        let observation = peers.isEmpty ? received : WireObservation()
-                        try channel.pipeline.syncOperations.addHandler(WireHandler(observation))
-                        peers.append(channel)
+        listener = try boundedWait(
+            ServerBootstrap(group: group)
+                .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+                .childChannelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
+                .childChannelInitializer { channel in
+                    channel.eventLoop.makeCompletedFuture {
+                        try children.withLockedValue { peers in
+                            let observation = peers.isEmpty ? received : WireObservation()
+                            try channel.pipeline.syncOperations.addHandler(WireHandler(observation))
+                            peers.append(channel)
+                        }
+                        accepted.complete(.success(channel))
                     }
-                    accepted.complete(.success(channel))
                 }
-            }
-            .bind(host: host, port: 0))
+                .bind(host: host, port: 0)
+        )
     }
 
     func write(_ bytes: [UInt8]) throws {
@@ -130,23 +132,27 @@ final class WireOrigin {
 }
 
 func makeWireClient(group: EventLoopGroup, port: Int, observation: WireObservation) throws -> Channel {
-    try boundedWait(ClientBootstrap(group: group)
-        .connectTimeout(.seconds(2))
-        .channelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
-        .channelInitializer { channel in
-            channel.eventLoop.makeCompletedFuture {
-                try channel.pipeline.syncOperations.addHandler(WireHandler(observation))
+    try boundedWait(
+        ClientBootstrap(group: group)
+            .connectTimeout(.seconds(2))
+            .channelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
+            .channelInitializer { channel in
+                channel.eventLoop.makeCompletedFuture {
+                    try channel.pipeline.syncOperations.addHandler(WireHandler(observation))
+                }
             }
-        }
-        .connect(host: "127.0.0.1", port: port))
+            .connect(host: "127.0.0.1", port: port)
+    )
 }
 
 func closeWireClient(_ client: Channel?) async {
     if let client {
         do {
-            try await client.close().flatMapErrorThrowing { error in
-                guard case ChannelError.alreadyClosed = error else { throw error }
-            }.get()
+            try await client.close()
+                .flatMapErrorThrowing { error in
+                    guard case ChannelError.alreadyClosed = error else { throw error }
+                }
+                .get()
             try await client.closeFuture.get()
         } catch { XCTFail("Client cleanup failed: \(error)") }
     }

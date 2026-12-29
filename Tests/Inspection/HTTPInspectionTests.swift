@@ -41,22 +41,9 @@ final class HTTPInspectionTests: XCTestCase {
 
     func testSyntheticReplayHEADPreservesGzipMetadataWithoutTruncation() async throws {
         let coding = HTTPHeaderField(name: "content-encoding", value: "gzip")
-        let rule = HTTPRule(
-            id: "synthetic-head",
-            match: HTTPRuleMatch(phase: .request, method: "HEAD"),
-            action: .respond(status: 200, headers: [coding], body: Data())
-        )
-        let reset = try HTTPFault(direction: .response, resetAfterBytes: 1)
-        let rules = [
-            rule,
-            HTTPRule(id: "synthetic-get", match: HTTPRuleMatch(phase: .request, method: "GET"),
-                     action: .respond(status: 200, headers: [], body: Data([1, 2]))),
-            HTTPRule(id: "partial-get", match: HTTPRuleMatch(phase: .response, method: "GET"), action: .fault(reset))
-        ]
-        let configuration = try HTTPControlConfiguration(rules: rules, limits: HTTPControlLimits())
         let inspection = try InspectionConfiguration(budget: InspectionMemoryBudget(), maximumActiveBodies: 1)
         try await withInspectionWire(
-            controlRuntime: HTTPControlRuntime(configuration: configuration),
+            controlRuntime: HTTPControlRuntime(configuration: syntheticRules(coding: coding)),
             inspectionConfiguration: inspection
         ) { peer in
             let destination = try XCTUnwrap(URL(string: "http://127.0.0.1:\(peer.origin.port)/resource"))
@@ -64,7 +51,11 @@ final class HTTPInspectionTests: XCTestCase {
                 let request = ReplayRequest(
                     source: ReplaySource(requestID: UUID(), representation: .original),
                     destination: destination,
-                    method: method, headers: [], body: [], bodyIsComplete: true, useControls: true
+                    method: method,
+                    headers: [],
+                    body: [],
+                    bodyIsComplete: true,
+                    useControls: true
                 )
                 let sink = ReplayEvents()
                 do {
@@ -85,13 +76,16 @@ final class HTTPInspectionTests: XCTestCase {
                 if method == "GET" {
                     guard response.count == 3, case .head = response[0].payload,
                           case let .decodedBody(bytes) = response[1].payload,
-                          case .diagnostic(.incompleteTransport) = response[2].payload
-                    else { return XCTFail("Expected a partial response and terminal diagnostic, got \(response)") }
+                          case .diagnostic(.incompleteTransport) = response[2].payload else {
+                        return XCTFail("Expected a partial response and terminal diagnostic, got \(response)")
+                    }
                     XCTAssertEqual(bytes, [1])
                     continue
                 }
-                guard response.count == 2, case let .head(headers) = response[0].payload, case .end = response[1].payload
-                else { return XCTFail("Expected the synthetic response head and end, got \(response)") }
+                guard response.count == 2, case let .head(headers) = response[0].payload,
+                      case .end = response[1].payload else {
+                    return XCTFail("Expected the synthetic response head and end, got \(response)")
+                }
                 XCTAssertTrue(headers.contains(coding))
             }
             XCTAssertEqual(peer.origin.acceptedConnections, 0)
@@ -113,16 +107,15 @@ final class HTTPInspectionTests: XCTestCase {
         let deliveries = [
             (pieces: [bytes], codingHeader: "", wireRanges: ranges),
             (pieces: fragmented, codingHeader: "", wireRanges: ranges),
-            (pieces: [Array(gzipFirst + gzipSecond)], codingHeader: "Content-Encoding: gzip\r\n", wireRanges: gzipRanges)
+            (
+                pieces: [Array(gzipFirst + gzipSecond)],
+                codingHeader: "Content-Encoding: gzip\r\n",
+                wireRanges: gzipRanges
+            )
         ]
         for delivery in deliveries {
             try await withInspectionWire { peer in
-                let request = "GET http://127.0.0.1:\(peer.origin.port)/events HTTP/1.1\r\nHost: localhost\r\n\r\n"
-                try boundedWait(peer.client.writeAndFlush(ByteBuffer(string: request)))
-                _ = try peer.origin.received.wait { $0.suffix(4) == [13, 10, 13, 10] }
-                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" + delivery.codingHeader
-                    + "Transfer-Encoding: chunked\r\n\r\n"
-                try peer.origin.write(Array(head.utf8))
+                try startSSE(peer, codingHeader: delivery.codingHeader)
                 var sent = 0
                 for piece in delivery.pieces {
                     try writeChunk(piece, origin: peer.origin)
@@ -142,22 +135,16 @@ final class HTTPInspectionTests: XCTestCase {
                     guard case let .sse(message) = event.payload else { return nil }
                     return (message.data, event)
                 }
-                XCTAssertEqual(observed.map { $0.0 }, ["€", "second"])
-                XCTAssertEqual(observed.map { $0.1.decodedRange }, ranges)
-                XCTAssertEqual(observed.map { $0.1.wireRange }, delivery.wireRanges)
+                XCTAssertEqual(observed.map(\.0), ["€", "second"])
+                XCTAssertEqual(observed.map(\.1.decodedRange), ranges)
+                XCTAssertEqual(observed.map(\.1.wireRange), delivery.wireRanges)
             }
         }
     }
 
     func testSSEPublishesFragmentedUTF8BeforeEOFWithZeroRawRetention() async throws {
         try await withInspectionWire { peer in
-            let request = "GET http://127.0.0.1:\(peer.origin.port)/events HTTP/1.1\r\nHost: localhost\r\n\r\n"
-            try boundedWait(peer.client.writeAndFlush(ByteBuffer(string: request)))
-            _ = try peer.origin.received.wait { $0.suffix(4) == [13, 10, 13, 10] }
-            try peer.origin.write(Array(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
-                    .utf8
-            ))
+            try startSSE(peer, codingHeader: "")
             let pieces: [[UInt8]] = [
                 [0xEF],
                 [0xBB, 0xBF] + Array("id: evt-1\r".utf8),
@@ -204,6 +191,34 @@ final class HTTPInspectionTests: XCTestCase {
 }
 
 extension HTTPInspectionTests {
+    private func syntheticRules(coding: HTTPHeaderField) throws -> HTTPControlConfiguration {
+        let rule = HTTPRule(
+            id: "synthetic-head",
+            match: HTTPRuleMatch(phase: .request, method: "HEAD"),
+            action: .respond(status: 200, headers: [coding], body: Data())
+        )
+        let reset = try HTTPFault(direction: .response, resetAfterBytes: 1)
+        let rules = [
+            rule,
+            HTTPRule(
+                id: "synthetic-get",
+                match: HTTPRuleMatch(phase: .request, method: "GET"),
+                action: .respond(status: 200, headers: [], body: Data([1, 2]))
+            ),
+            HTTPRule(id: "partial-get", match: HTTPRuleMatch(phase: .response, method: "GET"), action: .fault(reset))
+        ]
+        return try HTTPControlConfiguration(rules: rules, limits: HTTPControlLimits())
+    }
+
+    private func startSSE(_ peer: InspectionWire, codingHeader: String) throws {
+        let request = "GET http://127.0.0.1:\(peer.origin.port)/events HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        try boundedWait(peer.client.writeAndFlush(ByteBuffer(string: request)))
+        _ = try peer.origin.received.wait { $0.suffix(4) == [13, 10, 13, 10] }
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" + codingHeader
+            + "Transfer-Encoding: chunked\r\n\r\n"
+        try peer.origin.write(Array(head.utf8))
+    }
+
     private func assertEarlySSE(_ events: [InspectionEvent], raw: [CaptureEvent]) {
         let messages = events.compactMap { event -> SSEEvent? in
             if case let .sse(message) = event.payload {

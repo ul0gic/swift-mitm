@@ -33,7 +33,7 @@ final class BytePreservingHTTPRequestDecoder: ByteToMessageDecoder {
                 try deliver(event, context: context)
             }
         } else if buffer.readableBytes > 0 {
-            context.fireChannelRead(NIOAny(buffer))
+            forwardUpgradeBytes(buffer, context: context)
         }
         return .needMoreData
     }
@@ -100,7 +100,7 @@ final class BytePreservingHTTPResponseDecoder: WriteObservingByteToMessageDecode
             switch leftOverBytesStrategy {
             case .dropBytes: break
             case .fireError: context.fireErrorCaught(ByteToMessageDecoderError.leftoverDataWhenDone(buffer))
-            case .forwardBytes: context.fireChannelRead(NIOAny(buffer))
+            case .forwardBytes: forwardUpgradeBytes(buffer, context: context)
             }
         }
         return .needMoreData
@@ -132,4 +132,10 @@ final class BytePreservingHTTPResponseDecoder: WriteObservingByteToMessageDecode
             }
         }
     }
+}
+
+private func forwardUpgradeBytes(_ buffer: ByteBuffer, context: ChannelHandlerContext) {
+    context.fireChannelRead(NIOAny(buffer))
+    // NIO removes the decoder after the original read completes. The relay flushes on read completion.
+    context.fireChannelReadComplete()
 }

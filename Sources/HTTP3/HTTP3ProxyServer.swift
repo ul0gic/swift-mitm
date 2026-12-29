@@ -19,7 +19,7 @@ public final class HTTP3ProxyServer: Sendable {
         switch configuration.upstreamTrust {
         case .system:
             roots = nil
-        case .customPEM(let values):
+        case let .customPEM(values):
             do {
                 roots = try values.map { try Certificate(pemEncoded: $0) }
             } catch {
@@ -38,7 +38,8 @@ public final class HTTP3ProxyServer: Sendable {
         local = ResourceAdmissionController(configuration: limits)
         lifetime = Lifetime(
             transport: HTTP3Transport(configuration: configuration, local: local, onEvent: onEvent),
-            authority: certificateAuthority, roots: roots
+            authority: certificateAuthority,
+            roots: roots
         )
     }
 
@@ -125,10 +126,10 @@ public final class HTTP3ProxyServer: Sendable {
             case .idle:
                 state = .stopped
                 return
-            case .starting(let task):
+            case let .starting(task):
                 task.cancel()
                 state = .stopping(nil)
-            case .listening(let sockets):
+            case let .listening(sockets):
                 state = .stopping(sockets)
             case .stopping, .timedOut, .stopped:
                 return
@@ -136,17 +137,17 @@ public final class HTTP3ProxyServer: Sendable {
 
             let deadline = Task {
                 try await Task.sleep(for: HTTP3Transport.drainTime)
-                guard case .stopping(let sockets) = state else { return }
+                guard case let .stopping(sockets) = state else { return }
                 state = .timedOut
                 sockets?.forceClose()
                 finishWaiters(throwing: .shutdownTimedOut)
             }
             Task {
-                if case .starting(let start) = previous {
-                    if case .success(let sockets) = await start.result {
+                if case let .starting(start) = previous {
+                    if case let .success(sockets) = await start.result {
                         await drain(sockets)
                     }
-                } else if case .listening(let sockets) = previous {
+                } else if case let .listening(sockets) = previous {
                     await drain(sockets)
                 }
                 deadline.cancel()

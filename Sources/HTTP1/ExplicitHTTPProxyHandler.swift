@@ -257,20 +257,21 @@ final class ExplicitHTTPProxyHandler: ChannelInboundHandler, RemovableChannelHan
             sendControlledResponse(status: status, headers: headers, body: body, exchange: exchange)
             return
         }
-        let target: HTTPForwardTarget
         switch exchange.destination {
         case let .connect(tunnel):
             if exchange.requestEnded {
                 establishCONNECT(exchange, target: tunnel)
             }
-            return
-        case let .forward(destination):
-            target = destination
+        case let .forward(target):
+            startForwarding(exchange, target: target, on: context.eventLoop)
         }
+    }
+
+    private func startForwarding(_ exchange: Exchange, target: HTTPForwardTarget, on loop: EventLoop) {
         if takeReusableOrigin(exchange, target: target) {
             return
         }
-        connect(target, context.eventLoop).hop(to: context.eventLoop).assumeIsolated().whenComplete { result in
+        connect(target, loop).hop(to: loop).assumeIsolated().whenComplete { result in
             switch result {
             case let .failure(error):
                 guard !self.stopped else { return }

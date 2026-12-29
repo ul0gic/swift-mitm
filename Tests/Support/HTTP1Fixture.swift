@@ -61,17 +61,40 @@ private func reportWireFailure(_ error: Error, origin: WireOrigin, sink: Capture
             return nil
         }
     }
-    XCTFail("Wire fixture failed: \(error); upstreamBytes=\(origin.received.bytes.count); "
-        + "requests=\(capturedRequests(sink.events).count); failures=\(Array(failures.prefix(4)))")
+    XCTFail(
+        "Wire fixture failed: \(error); upstreamBytes=\(origin.received.bytes.count); "
+            + "requests=\(capturedRequests(sink.events).count); failures=\(Array(failures.prefix(4)))"
+    )
 }
 
 func sendProxyV2(on connection: Channel, originPort: Int) throws {
     precondition((1 ... 65_535).contains(originPort))
     // PROXY protocol specification §2.2: TCP/IPv4 uses a 12-byte address block.
     var header = ByteBuffer(bytes: [
-        0x0D, 0x0A, 0x0D, 0x0A, 0x00, 0x0D, 0x0A, 0x51, 0x55, 0x49, 0x54, 0x0A,
-        0x21, 0x11, 0x00, 0x0C,
-        192, 0, 2, 1, 127, 0, 0, 1
+        0x0D,
+        0x0A,
+        0x0D,
+        0x0A,
+        0x00,
+        0x0D,
+        0x0A,
+        0x51,
+        0x55,
+        0x49,
+        0x54,
+        0x0A,
+        0x21,
+        0x11,
+        0x00,
+        0x0C,
+        192,
+        0,
+        2,
+        1,
+        127,
+        0,
+        0,
+        1
     ])
     header.writeInteger(UInt16(50_000))
     header.writeInteger(UInt16(originPort))

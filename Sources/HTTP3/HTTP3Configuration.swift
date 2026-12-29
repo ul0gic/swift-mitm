@@ -14,8 +14,9 @@ public struct HTTP3FixedRoute: Sendable {
               (1...65535).contains(destination.port),
               !destination.address.contains("%"),
               destination.address.utf8.allSatisfy({ (33...126).contains($0) }),
-              let address = try? SocketAddress(ipAddress: destination.address, port: destination.port)
-        else { throw HTTP3ProxyError.invalidRoute }
+              let address = try? SocketAddress(ipAddress: destination.address, port: destination.port) else {
+            throw HTTP3ProxyError.invalidRoute
+        }
 
         self.authority = target.logicalAuthority
         self.host = target.connectionHost
@@ -25,10 +26,9 @@ public struct HTTP3FixedRoute: Sendable {
     }
 
     private static func dialAddress(_ address: SocketAddress, port: Int) throws -> SocketAddress {
-        guard case .v6(let v6) = address else { return address }
+        guard case let .v6(v6) = address else { return address }
         return try withUnsafeBytes(of: v6.address.sin6_addr) { bytes in
-            guard bytes.prefix(10).allSatisfy({ $0 == 0 }), bytes[10] == 255, bytes[11] == 255
-            else { return address }
+            guard bytes.prefix(10).allSatisfy({ $0 == 0 }), bytes[10] == 255, bytes[11] == 255 else { return address }
             return try SocketAddress(packedIPAddress: ByteBuffer(bytes: bytes.suffix(4)), port: port)
         }
     }
@@ -78,9 +78,10 @@ public struct HTTP3Configuration: Sendable {
               (1...1024).contains(maximumRequestStreamsPerConnection),
               (Self.maximumForwardingBytes...256 * 1024 * 1024).contains(maximumRetainedBytes),
               (0...maximumRetainedBytes).contains(captureBodyLimit),
-              (Duration.seconds(1)...Duration.seconds(30)).contains(handshakeDeadline)
-        else { throw HTTP3ProxyError.invalidConfiguration }
-        if case .customPEM(let roots) = upstreamTrust, roots.isEmpty {
+              (Duration.seconds(1)...Duration.seconds(30)).contains(handshakeDeadline) else {
+            throw HTTP3ProxyError.invalidConfiguration
+        }
+        if case let .customPEM(roots) = upstreamTrust, roots.isEmpty {
             throw HTTP3ProxyError.invalidConfiguration
         }
         guard !egressPolicy.denies(route.address) else { throw HTTP3ProxyError.egressDenied }

@@ -118,8 +118,8 @@ extension HTTP1Parser {
     }
 
     private mutating func parseText(_ bytes: Span<UInt8>, _ position: inout Int) throws(HTTPParserError) -> Bool {
-        while true {
-            let hasAdvanced: Bool
+        var hasAdvanced = true
+        while hasAdvanced {
             switch state {
             case .headEnd, .body, .chunkData, .bodyUntilEOF, .messageEnd, .upgraded:
                 return true
@@ -138,12 +138,11 @@ extension HTTP1Parser {
             case let .lineFeed(endsSection):
                 try finishLine(at: bytes[position], endsSection: endsSection)
                 position += 1
-                hasAdvanced = true
             case .boundary, .closed:
                 hasAdvanced = try beginMessage(bytes, &position)
             }
-            guard hasAdvanced else { return false }
         }
+        return false
     }
 
     private mutating func finishLine(at byte: UInt8, endsSection: Bool) throws(HTTPParserError) {
@@ -246,20 +245,25 @@ extension HTTP1Parser {
             scanned += 3
             state = .target(.authority)
         case .authority:
-            guard let end = try scan(bytes, position, while: { $0.isAuthority }) else { return false }
-            switch bytes[end] {
-            case UInt8(ascii: "@") where end == position || bytes[end - 1] != UInt8(ascii: "@"):
-                scanned += 1
-            case UInt8(ascii: "/"), UInt8(ascii: "?"), .space, .carriageReturn, .lineFeed:
-                state = .target(.path)
-            default:
-                throw .invalidURL
-            }
+            return try parseAuthority(bytes, position)
         case .path:
             guard let end = try scan(bytes, position, while: { $0.isVisible }) else { return false }
             guard bytes[end] == .space else { throw bytes[end].isLineBreak ? .invalidVersion : .invalidURL }
             uri = takeToken(bytes, &position, upTo: end)
             state = .startLine(.version)
+        }
+        return true
+    }
+
+    private mutating func parseAuthority(_ bytes: Span<UInt8>, _ position: Int) throws(HTTPParserError) -> Bool {
+        guard let end = try scan(bytes, position, while: { $0.isAuthority }) else { return false }
+        switch bytes[end] {
+        case UInt8(ascii: "@") where end == position || bytes[end - 1] != UInt8(ascii: "@"):
+            scanned += 1
+        case UInt8(ascii: "/"), UInt8(ascii: "?"), .space, .carriageReturn, .lineFeed:
+            state = .target(.path)
+        default:
+            throw .invalidURL
         }
         return true
     }

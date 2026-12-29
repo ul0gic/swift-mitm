@@ -22,9 +22,8 @@ extension ProxyServer {
         responseSink: any ReplayResponseSink
     ) async throws -> ReplayResult {
         guard request.bodyIsComplete else { throw ReplayError.incompleteBody }
-        guard request.body.count <= replayCoordinator.configuration.maximumBodyBytes else {
-            throw ReplayError.bodyLimit
-        }
+        let maximumBodyBytes = replayCoordinator.configuration.maximumBodyBytes
+        guard request.body.count <= maximumBodyBytes else { throw ReplayError.bodyLimit }
         let loop = try replayEventLoop()
         let original = try ReplayPreparedRequest(request)
         let attempt = try replayCoordinator.acquire()
@@ -48,9 +47,7 @@ extension ProxyServer {
         let prepared: ReplayPreparedRequest
         if let decision {
             effective = try original.applying(decision, to: request)
-            guard effective.body.count <= replayCoordinator.configuration.maximumBodyBytes else {
-                throw ReplayError.bodyLimit
-            }
+            guard effective.body.count <= maximumBodyBytes else { throw ReplayError.bodyLimit }
             prepared = try ReplayPreparedRequest(effective)
         } else {
             effective = request
