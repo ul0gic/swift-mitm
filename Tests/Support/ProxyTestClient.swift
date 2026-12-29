@@ -40,9 +40,9 @@ final class ProxyTestClient {
         request.writeString("CONNECT \(originHost):\(originPort) HTTP/1.1\r\nHost: \(originHost):\(originPort)\r\n\r\n")
         try channel.writeAndFlush(request).wait()
         do {
-            try phase4BoundedWait(connectDone.futureResult, timeout: .seconds(3))
+            try boundedWait(connectDone.futureResult, timeout: .seconds(3))
         } catch {
-            try? phase4BoundedWait(channel.close())
+            try? boundedWait(channel.close())
             throw error
         }
         try channel.pipeline.removeHandler(name: "connect-response").wait()
@@ -62,12 +62,12 @@ final class ProxyTestClient {
         let trustRoot = try NIOSSLCertificate(bytes: Array(mitmCACertificatePEM.utf8), format: .pem)
         tls.trustRoots = .certificates([trustRoot])
         let sslContext = try NIOSSLContext(configuration: tls)
-        let handshake = ProxyClientPromise<String?>(eventLoop: channel.eventLoop)
+        let handshake = OneShotPromise<String?>(eventLoop: channel.eventLoop)
         channel.closeFuture.whenComplete { _ in
             handshake.complete(.failure(ProxyTestError.tlsClosedBeforeHandshake))
         }
         let multiplexer = configuresHTTP2
-            ? ProxyClientPromise<NIOHTTP2Handler.StreamMultiplexer?>(eventLoop: channel.eventLoop)
+            ? OneShotPromise<NIOHTTP2Handler.StreamMultiplexer?>(eventLoop: channel.eventLoop)
             : nil
         let installFuture = channel.eventLoop
             .submit {

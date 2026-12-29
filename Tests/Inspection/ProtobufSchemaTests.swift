@@ -2,7 +2,7 @@ import XCTest
 
 import SwiftMITMInspection
 
-final class Release023DependencyAcceptanceTests: XCTestCase {
+final class ProtobufSchemaTests: XCTestCase {
     func testDescriptorLoadingDecodesStringFieldAndEnforcesConfiguredDepth() async throws {
         // Descriptor wire tags: apple/swift-protobuf, Sources/SwiftProtobuf/descriptor.pb.swift:2822.
         var descriptor: [UInt8] = [0x0A, 0x3B, 0x0A, 0x0E] + Array("greeting.proto".utf8)

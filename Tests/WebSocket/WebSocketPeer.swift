@@ -3,7 +3,6 @@ import NIOConcurrencyHelpers
 import NIOCore
 import NIOPosix
 import NIOSSL
-import NIOTLS
 
 @testable import SwiftMITM
 
@@ -18,35 +17,12 @@ enum WebSocketFixtureError: Error {
     case unexpectedResponseHead
 }
 
-final class OneShot<Value: Sendable>: @unchecked Sendable {
-    let futureResult: EventLoopFuture<Value>
-
-    private let claimed = NIOLockedValueBox(false)
-    private let promise: EventLoopPromise<Value>
-
-    init(eventLoop: EventLoop) {
-        promise = eventLoop.makePromise()
-        futureResult = promise.futureResult
-    }
-
-    func complete(_ result: Result<Value, Error>) {
-        let shouldComplete = claimed.withLockedValue { value in
-            guard !value else { return false }
-            value = true
-            return true
-        }
-        if shouldComplete {
-            promise.completeWith(result)
-        }
-    }
-}
-
 final class WebSocketTLSOriginServer: @unchecked Sendable {
     let caCertificatePEM: String
 
     private let group: EventLoopGroup
     private let sslContext: NIOSSLContext
-    private let completion: OneShot<WebSocketOriginResult>
+    private let completion: OneShotPromise<WebSocketOriginResult>
     private let targetHost: String
     private let activeChildren = NIOLockedValueBox<[ObjectIdentifier: Channel]>([:])
     private var channel: Channel?
@@ -63,7 +39,7 @@ final class WebSocketTLSOriginServer: @unchecked Sendable {
         )
         configuration.applicationProtocols = ["http/1.1"]
         sslContext = try NIOSSLContext(configuration: configuration)
-        completion = OneShot(eventLoop: group.next())
+        completion = OneShotPromise(eventLoop: group.next())
     }
 
     var localPort: Int { channel?.localAddress?.port ?? 0 }
@@ -112,7 +88,7 @@ private final class WebSocketOriginHandler: ChannelDuplexHandler {
     typealias OutboundIn = ByteBuffer
     typealias OutboundOut = ByteBuffer
 
-    private let completion: OneShot<WebSocketOriginResult>
+    private let completion: OneShotPromise<WebSocketOriginResult>
     private let targetHost: String
     private var requestBytes: [UInt8] = []
     private var requestHead: [UInt8]?
@@ -120,7 +96,7 @@ private final class WebSocketOriginHandler: ChannelDuplexHandler {
     private var sentDataFrame = false
     private var sentCloseFrame = false
 
-    init(targetHost: String, completion: OneShot<WebSocketOriginResult>) {
+    init(targetHost: String, completion: OneShotPromise<WebSocketOriginResult>) {
         self.targetHost = targetHost
         self.completion = completion
     }
@@ -204,7 +180,7 @@ final class WebSocketProxyClient {
         originPort: Int,
         mitmCACertificatePEM: String
     ) throws -> WebSocketClientResult {
-        let clientCompletion = OneShot<WebSocketClientResult>(eventLoop: group.next())
+        let clientCompletion = OneShotPromise<WebSocketClientResult>(eventLoop: group.next())
         let timeout = clientCompletion.futureResult.eventLoop.scheduleTask(in: .seconds(10)) {
             clientCompletion.complete(.failure(WebSocketFixtureError.timeout))
         }
@@ -250,14 +226,16 @@ final class WebSocketProxyClient {
         let trustRoot = try NIOSSLCertificate(bytes: Array(mitmCACertificatePEM.utf8), format: .pem)
         tls.trustRoots = .certificates([trustRoot])
         let context = try NIOSSLContext(configuration: tls)
-        let serverHostname = (try? SocketAddress(ipAddress: originHost, port: 0)) == nil ? originHost : nil
-        let handshake = OneShot<String?>(eventLoop: channel.eventLoop)
+        let handshake = OneShotPromise<String?>(eventLoop: channel.eventLoop)
         let installation = channel.eventLoop.submit {
             try channel.pipeline.syncOperations.addHandler(
-                NIOSSLClientHandler(context: context, serverHostname: serverHostname),
+                NIOSSLClientHandler(context: context, serverHostname: originHost),
                 position: .first
             )
-            try channel.pipeline.syncOperations.addHandler(WebSocketTLSHandshakeProbe(completion: handshake))
+            try channel.pipeline.syncOperations.addHandler(TLSHandshakeProbe(
+                completion: handshake,
+                closedError: WebSocketFixtureError.clientClosedBeforeExchangeCompleted
+            ))
         }
         try installation.wait()
         guard try handshake.futureResult.wait() == "http/1.1" else {
@@ -284,7 +262,7 @@ private final class WebSocketClientHandler: ChannelDuplexHandler {
     private let originHost: String
     private let originPort: Int
     private let peerCertificateDER: [UInt8]
-    private let completion: OneShot<WebSocketClientResult>
+    private let completion: OneShotPromise<WebSocketClientResult>
     private var responseBytes: [UInt8] = []
     private var responseHead: [UInt8]?
     private var frameBytes: [UInt8] = []
@@ -296,7 +274,7 @@ private final class WebSocketClientHandler: ChannelDuplexHandler {
         originHost: String,
         originPort: Int,
         peerCertificateDER: [UInt8],
-        completion: OneShot<WebSocketClientResult>
+        completion: OneShotPromise<WebSocketClientResult>
     ) {
         self.originHost = originHost
         self.originPort = originPort

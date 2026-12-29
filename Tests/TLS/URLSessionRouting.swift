@@ -7,7 +7,7 @@ import XCTest
 
 import SwiftMITM
 
-func release022TrustedURLSession(
+func trustedURLSession(
     port: Int,
     authority: CertificateAuthority,
     originHost: String,
@@ -24,22 +24,22 @@ func release022TrustedURLSession(
     nw_proxy_config_clear_excluded_domains(native)
     originHost.withCString { nw_proxy_config_add_match_domain(native, $0) }
     nw_proxy_config_set_failover_allowed(native, false)
-    release022AssertNativeProxyConfiguration(proxyConfiguration, originHost: originHost, phase: "prepared")
+    assertNativeProxyConfiguration(proxyConfiguration, originHost: originHost, phase: "prepared")
     configuration.proxyConfigurations = [proxyConfiguration]
     let der = try NIOSSLCertificate(bytes: Array(authority.caCertificatePEM.utf8), format: .pem).toDERBytes()
     let root = try XCTUnwrap(SecCertificateCreateWithData(nil, Data(der) as CFData))
-    let delegate = Release022URLSessionTrust(root: root, protocolName: protocolName)
+    let delegate = URLSessionTrust(root: root, protocolName: protocolName)
     let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     let copied = session.configuration.proxyConfigurations
     XCTAssertEqual(copied.count, 1)
     for proxy in copied.prefix(4) {
-        release022AssertNativeProxyConfiguration(proxy, originHost: originHost, phase: "copied")
+        assertNativeProxyConfiguration(proxy, originHost: originHost, phase: "copied")
     }
-    release022ReportURLSessionConfiguration(session, proxyPort: port, originHost: originHost, originPort: originPort)
+    reportURLSessionConfiguration(session, proxyPort: port, originHost: originHost, originPort: originPort)
     return session
 }
 
-private func release022ReportURLSessionConfiguration(
+private func reportURLSessionConfiguration(
     _ session: URLSession,
     proxyPort: Int,
     originHost: String,
@@ -59,7 +59,7 @@ private func release022ReportURLSessionConfiguration(
     }
 }
 
-private func release022AssertNativeProxyConfiguration(_ proxy: ProxyConfiguration, originHost: String, phase: String) {
+private func assertNativeProxyConfiguration(_ proxy: ProxyConfiguration, originHost: String, phase: String) {
     var matches: [String?] = []
     var exclusions: [String?] = []
     nw_proxy_config_enumerate_match_domains(proxy._nw) { matches.append(String(validatingCString: $0)) }
@@ -75,19 +75,19 @@ private func release022AssertNativeProxyConfiguration(_ proxy: ProxyConfiguratio
     FileHandle.standardError.write(Data("URLSession native proxy: \(facts)\n".utf8))
 }
 
-func release022AssertURLSessionBody(_ session: URLSession, host: String, port: Int) async throws {
+func assertURLSessionBody(_ session: URLSession, host: String, port: Int) async throws {
     let url = try XCTUnwrap(URL(string: "https://\(host):\(port)/"))
     let (data, response) = try await session.data(from: url)
     XCTAssertEqual(data, Data(repeating: 0x41, count: 32))
     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
 }
 
-func release022AssertURLSessionRouting(_ session: URLSession) throws {
-    let delegate = try XCTUnwrap(session.delegate as? Release022URLSessionTrust)
+func assertURLSessionRouting(_ session: URLSession) throws {
+    let delegate = try XCTUnwrap(session.delegate as? URLSessionTrust)
     delegate.assertObservedRoute()
 }
 
-private final class Release022URLSessionTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class URLSessionTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private struct RouteObservation { var received = false; var matches = false }
     private let observedRoute = NIOLockedValueBox(RouteObservation())
     let root: SecCertificate
@@ -149,7 +149,7 @@ private final class Release022URLSessionTrust: NSObject, URLSessionTaskDelegate,
         }
         var failure: CFError?
         guard SecTrustEvaluateWithError(trust, &failure) else {
-            let facts = release022TrustDiagnostic(trust: trust, expectedRoot: root, failure: failure)
+            let facts = trustDiagnostic(trust: trust, expectedRoot: root, failure: failure)
             XCTFail("URLSession trust denied: \(facts); host=\(challenge.protectionSpace.host)")
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
@@ -165,4 +165,20 @@ private final class Release022URLSessionTrust: NSObject, URLSessionTaskDelegate,
         FileHandle.standardError.write(Data("URLSession evaluated trust: \(facts)\n".utf8))
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
+}
+
+private func trustDiagnostic(trust: SecTrust, expectedRoot: SecCertificate, failure: CFError?) -> String {
+    let chainFacts: String
+    if let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] {
+        let expectedDER = SecCertificateCopyData(expectedRoot) as Data
+        let rootPresent = chain.contains { SecCertificateCopyData($0) as Data == expectedDER }
+        chainFacts = "chainCount=\(chain.count), expectedRootPresent=\(rootPresent)"
+    } else {
+        chainFacts = "certificateChainUnavailable"
+    }
+    guard let failure else { return chainFacts + "; no evaluation error supplied" }
+    let description = String(String(describing: CFErrorCopyDescription(failure)).prefix(512))
+    let reason = String(String(describing: CFErrorCopyFailureReason(failure)).prefix(512))
+    return chainFacts + "; domain=\(String(describing: CFErrorGetDomain(failure))), code=\(CFErrorGetCode(failure)); "
+        + "description=\(description); reason=\(reason)"
 }

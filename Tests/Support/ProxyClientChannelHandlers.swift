@@ -2,12 +2,11 @@ import NIOConcurrencyHelpers
 import NIOCore
 import NIOTLS
 
-final class ProxyClientPromise<Value: Sendable>: @unchecked Sendable {
+final class OneShotPromise<Value: Sendable>: Sendable {
     let futureResult: EventLoopFuture<Value>
 
-    private let lock = NIOLock()
+    private let claimed = NIOLockedValueBox(false)
     private let promise: EventLoopPromise<Value>
-    private var completed = false
 
     init(eventLoop: EventLoop) {
         promise = eventLoop.makePromise()
@@ -15,9 +14,9 @@ final class ProxyClientPromise<Value: Sendable>: @unchecked Sendable {
     }
 
     func complete(_ result: Result<Value, Error>) {
-        let shouldComplete = lock.withLock {
-            guard !completed else { return false }
-            completed = true
+        let shouldComplete = claimed.withLockedValue { value in
+            guard !value else { return false }
+            value = true
             return true
         }
         if shouldComplete {
@@ -29,34 +28,29 @@ final class ProxyClientPromise<Value: Sendable>: @unchecked Sendable {
 final class TLSHandshakeProbe: ChannelInboundHandler {
     typealias InboundIn = NIOAny
 
-    private let completion: ProxyClientPromise<String?>
-    private var completed = false
+    private let completion: OneShotPromise<String?>
+    private let closedError: Error
 
-    init(completion: ProxyClientPromise<String?>) {
+    init(completion: OneShotPromise<String?>, closedError: Error = ProxyTestError.tlsClosedBeforeHandshake) {
         self.completion = completion
+        self.closedError = closedError
     }
 
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
         if case let TLSUserEvent.handshakeCompleted(negotiatedProtocol) = event {
-            complete(.success(negotiatedProtocol))
+            completion.complete(.success(negotiatedProtocol))
         }
         context.fireUserInboundEventTriggered(event)
     }
 
     func channelInactive(context: ChannelHandlerContext) {
-        complete(.failure(ProxyTestError.tlsClosedBeforeHandshake))
+        completion.complete(.failure(closedError))
         context.fireChannelInactive()
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
-        complete(.failure(error))
+        completion.complete(.failure(error))
         context.close(promise: nil)
-    }
-
-    private func complete(_ result: Result<String?, Error>) {
-        guard !completed else { return }
-        completed = true
-        completion.complete(result)
     }
 }
 

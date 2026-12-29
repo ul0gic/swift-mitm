@@ -3,24 +3,24 @@ import XCTest
 
 import SwiftMITM
 
-final class Release022PublicHTTP1Tests: XCTestCase {
+final class HTTP1ProxyTests: XCTestCase {
     func testTransparentStreamLimitRefusesAnotherClientAndPreservesActiveResponse() async throws {
         let admission = ResourceAdmissionController(configuration: try ResourceAdmissionConfiguration(maximumStreams: 1))
-        try await release022WithWire(transparent: true, admission: admission) { origin, client, received, sink in
+        try await withHTTP1Proxy(transparent: true, admission: admission) { origin, client, received, sink in
             let request = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
-            try phase4BoundedWait(client.writeAndFlush(ByteBuffer(string: request)))
+            try boundedWait(client.writeAndFlush(ByteBuffer(string: request)))
             XCTAssertEqual(try origin.received.waitForBytes(request.utf8.count), Array(request.utf8))
             XCTAssertEqual(admission.usage.streams, 1)
 
-            let refused = Release022WireObservation()
-            let other = try release022WireClient(
+            let refused = WireObservation()
+            let other = try makeWireClient(
                 group: client.eventLoop,
                 port: XCTUnwrap(client.remoteAddress?.port),
                 observation: refused
             )
             defer { other.close(promise: nil) }
-            try release022SendProxyV2(on: other, originPort: origin.port, ipv6: false)
-            try phase4BoundedWait(other.writeAndFlush(ByteBuffer(string: request)))
+            try sendProxyV2(on: other, originPort: origin.port)
+            try boundedWait(other.writeAndFlush(ByteBuffer(string: request)))
             try refused.waitForClose()
             try sink.wait { events in
                 events.contains {
@@ -28,7 +28,7 @@ final class Release022PublicHTTP1Tests: XCTestCase {
                     return false
                 }
             }
-            XCTAssertEqual(release022Requests(sink.events).count, 1)
+            XCTAssertEqual(capturedRequests(sink.events).count, 1)
             XCTAssertEqual(admission.usage.streams, 1)
 
             let response = Array("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".utf8)
@@ -39,9 +39,9 @@ final class Release022PublicHTTP1Tests: XCTestCase {
     }
 
     func testSSEReachesClientAndCaptureBeforeNextReleaseAndEOF() async throws {
-        try await release022WithWire(captureLimit: 8) { origin, client, received, sink in
+        try await withHTTP1Proxy(captureLimit: 8) { origin, client, received, sink in
             let request = "GET http://127.0.0.1:\(origin.port)/events HTTP/1.1\r\nHost: localhost\r\n\r\n"
-            try phase4BoundedWait(client.writeAndFlush(ByteBuffer(string: request)))
+            try boundedWait(client.writeAndFlush(ByteBuffer(string: request)))
             _ = try origin.received.wait { $0.suffix(4) == [13, 10, 13, 10] }
             let response = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                 + "Transfer-Encoding: chunked\r\n\r\n"
@@ -69,12 +69,12 @@ final class Release022PublicHTTP1Tests: XCTestCase {
                         }
                     } == expectedBody.count
                 }
-                XCTAssertEqual(release022ResponseBodyBytes(sink.events), Array(expectedBody.prefix(8)))
-                XCTAssertTrue(release022ResponseEnds(sink.events).isEmpty)
+                XCTAssertEqual(capturedResponseBytes(sink.events), Array(expectedBody.prefix(8)))
+                XCTAssertTrue(capturedResponseEnds(sink.events).isEmpty)
             }
             try origin.write(Array("0\r\n\r\n".utf8))
-            _ = try sink.wait { release022ResponseEnds($0).count == 1 }
-            XCTAssertEqual(release022ResponseBodyBytes(sink.events), Array(body.prefix(8)))
+            _ = try sink.wait { capturedResponseEnds($0).count == 1 }
+            XCTAssertEqual(capturedResponseBytes(sink.events), Array(body.prefix(8)))
         }
     }
 }

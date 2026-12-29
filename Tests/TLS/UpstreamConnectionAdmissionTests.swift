@@ -20,7 +20,7 @@ final class UpstreamConnectionAdmissionTests: XCTestCase {
         )
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
         let origin = try TLSOriginServer(group: group, bodySize: 8, applicationProtocols: ["http/1.1"])
-        let events = Release022Events()
+        let events = CaptureEvents()
         var proxy: ProxyServer?
         do {
             try origin.start(bindAddress: "127.0.0.1")
@@ -49,8 +49,8 @@ final class UpstreamConnectionAdmissionTests: XCTestCase {
                         mitmCACertificatePEM: passThrough ? origin.caCertificatePEM : authority.caCertificatePEM,
                         applicationProtocols: ["http/1.1"]
                     )
-                    try phase4BoundedWait(tls.installed)
-                    guard try phase4BoundedWait(tls.handshake) == "http/1.1" else { throw ProxyTestError.unexpectedALPN }
+                    try boundedWait(tls.installed)
+                    guard try boundedWait(tls.handshake) == "http/1.1" else { throw ProxyTestError.unexpectedALPN }
                     return tunnel
                 } catch {
                     tunnel.close(promise: nil)
@@ -63,9 +63,9 @@ final class UpstreamConnectionAdmissionTests: XCTestCase {
                     let unexpected = try connectedTunnel()
                     unexpected.close(promise: nil)
                     XCTFail("Unexpectedly established a TLS connection", line: line)
-                } catch Phase2FixtureError.deadlineExceeded {
+                } catch FixtureError.deadlineExceeded {
                     XCTFail("Timed out waiting for the rejected tunnel to close", line: line)
-                    throw Phase2FixtureError.deadlineExceeded
+                    throw FixtureError.deadlineExceeded
                 } catch {
                     try events.wait { captured in
                         captured.contains {
@@ -105,7 +105,7 @@ final class UpstreamConnectionAdmissionTests: XCTestCase {
         while admission.usage.connections != count {
             guard ContinuousClock.now < deadline else {
                 XCTAssertEqual(admission.usage.connections, count)
-                throw Phase2FixtureError.deadlineExceeded
+                throw FixtureError.deadlineExceeded
             }
             try await Task.sleep(for: .milliseconds(5))
         }

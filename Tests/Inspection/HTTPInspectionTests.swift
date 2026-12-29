@@ -5,19 +5,19 @@ import XCTest
 import SwiftMITM
 import SwiftMITMInspection
 
-final class Stage2InspectionAcceptanceTests: XCTestCase {
+final class HTTPInspectionTests: XCTestCase {
     func testGzipInspectionDistinguishesBodylessResponsesFromTruncation() async throws {
         let cases = [("HEAD", "200 OK", false), ("GET", "304 Not Modified", false), ("GET", "200 OK", true)]
         for (method, status, expectsTruncation) in cases {
-            try await stage2WithInspectionWire { peer in
+            try await withInspectionWire { peer in
                 let url = "http://127.0.0.1:\(peer.origin.port)/resource"
                 let request = "\(method) \(url) HTTP/1.1\r\nHost: localhost\r\n\r\n"
-                try phase4BoundedWait(peer.client.writeAndFlush(ByteBuffer(string: request)))
+                try boundedWait(peer.client.writeAndFlush(ByteBuffer(string: request)))
                 _ = try peer.origin.received.wait { $0.suffix(4) == [13, 10, 13, 10] }
                 let head = "HTTP/1.1 \(status)\r\nContent-Encoding: gzip\r\n"
                     + "Content-Length: \(expectsTruncation ? 0 : 32)\r\n\r\n"
                 try peer.origin.write(Array(head.utf8))
-                _ = try peer.raw.wait { release022ResponseEnds($0).count == 1 }
+                _ = try peer.raw.wait { capturedResponseEnds($0).count == 1 }
                 let drain = await peer.inspector.drain()
                 XCTAssertTrue(drain.drained)
                 let response = peer.inspected.events.filter {
@@ -55,7 +55,7 @@ final class Stage2InspectionAcceptanceTests: XCTestCase {
         ]
         let configuration = try HTTPControlConfiguration(rules: rules, limits: HTTPControlLimits())
         let inspection = try InspectionConfiguration(budget: InspectionMemoryBudget(), maximumActiveBodies: 1)
-        try await stage2WithInspectionWire(
+        try await withInspectionWire(
             controlRuntime: HTTPControlRuntime(configuration: configuration),
             inspectionConfiguration: inspection
         ) { peer in
@@ -66,7 +66,7 @@ final class Stage2InspectionAcceptanceTests: XCTestCase {
                     destination: destination,
                     method: method, headers: [], body: [], bodyIsComplete: true, useControls: true
                 )
-                let sink = Stage2ReplayEvents()
+                let sink = ReplayEvents()
                 do {
                     let result = try await peer.proxy.replay(request, responseSink: sink)
                     XCTAssertEqual(method, "HEAD", "Expected GET to reset after one byte")
@@ -116,18 +116,18 @@ final class Stage2InspectionAcceptanceTests: XCTestCase {
             (pieces: [Array(gzipFirst + gzipSecond)], codingHeader: "Content-Encoding: gzip\r\n", wireRanges: gzipRanges)
         ]
         for delivery in deliveries {
-            try await stage2WithInspectionWire { peer in
+            try await withInspectionWire { peer in
                 let request = "GET http://127.0.0.1:\(peer.origin.port)/events HTTP/1.1\r\nHost: localhost\r\n\r\n"
-                try phase4BoundedWait(peer.client.writeAndFlush(ByteBuffer(string: request)))
+                try boundedWait(peer.client.writeAndFlush(ByteBuffer(string: request)))
                 _ = try peer.origin.received.wait { $0.suffix(4) == [13, 10, 13, 10] }
                 let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" + delivery.codingHeader
                     + "Transfer-Encoding: chunked\r\n\r\n"
                 try peer.origin.write(Array(head.utf8))
                 var sent = 0
                 for piece in delivery.pieces {
-                    try stage2WriteChunk(piece, origin: peer.origin)
+                    try writeChunk(piece, origin: peer.origin)
                     sent += piece.count
-                    _ = try peer.raw.wait { stage2ResponseCount($0) >= sent }
+                    _ = try peer.raw.wait { observedResponseByteCount($0) >= sent }
                     if sent == first.count {
                         _ = try await peer.inspected.wait { events in
                             events.contains { if case .sse = $0.payload { true } else { false } }
@@ -135,7 +135,7 @@ final class Stage2InspectionAcceptanceTests: XCTestCase {
                     }
                 }
                 try peer.origin.write(Array("0\r\n\r\n".utf8))
-                _ = try peer.raw.wait { release022ResponseEnds($0).count == 1 }
+                _ = try peer.raw.wait { capturedResponseEnds($0).count == 1 }
                 let drain = await peer.inspector.drain()
                 XCTAssertTrue(drain.drained)
                 let observed = peer.inspected.events.compactMap { event -> (String, InspectionEvent)? in
@@ -150,9 +150,9 @@ final class Stage2InspectionAcceptanceTests: XCTestCase {
     }
 
     func testSSEPublishesFragmentedUTF8BeforeEOFWithZeroRawRetention() async throws {
-        try await stage2WithInspectionWire { peer in
+        try await withInspectionWire { peer in
             let request = "GET http://127.0.0.1:\(peer.origin.port)/events HTTP/1.1\r\nHost: localhost\r\n\r\n"
-            try phase4BoundedWait(peer.client.writeAndFlush(ByteBuffer(string: request)))
+            try boundedWait(peer.client.writeAndFlush(ByteBuffer(string: request)))
             _ = try peer.origin.received.wait { $0.suffix(4) == [13, 10, 13, 10] }
             try peer.origin.write(Array(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
@@ -167,9 +167,9 @@ final class Stage2InspectionAcceptanceTests: XCTestCase {
             ]
             var total = 0
             for piece in pieces {
-                try stage2WriteChunk(piece, origin: peer.origin)
+                try writeChunk(piece, origin: peer.origin)
                 total += piece.count
-                _ = try peer.raw.wait { stage2ResponseCount($0) >= total }
+                _ = try peer.raw.wait { observedResponseByteCount($0) >= total }
             }
             let events = try await peer.inspected.wait { events in
                 events.contains {
@@ -181,9 +181,9 @@ final class Stage2InspectionAcceptanceTests: XCTestCase {
                 }
             }
             assertEarlySSE(events, raw: peer.raw.events)
-            try stage2WriteChunk(Array("data: discarded-at-eof".utf8), origin: peer.origin)
+            try writeChunk(Array("data: discarded-at-eof".utf8), origin: peer.origin)
             try peer.origin.write(Array("0\r\n\r\n".utf8))
-            _ = try peer.raw.wait { release022ResponseEnds($0).count == 1 }
+            _ = try peer.raw.wait { capturedResponseEnds($0).count == 1 }
             let drain = await peer.inspector.drain()
             XCTAssertTrue(drain.drained)
             XCTAssertEqual(
@@ -203,7 +203,7 @@ final class Stage2InspectionAcceptanceTests: XCTestCase {
     }
 }
 
-extension Stage2InspectionAcceptanceTests {
+extension HTTPInspectionTests {
     private func assertEarlySSE(_ events: [InspectionEvent], raw: [CaptureEvent]) {
         let messages = events.compactMap { event -> SSEEvent? in
             if case let .sse(message) = event.payload {
@@ -216,7 +216,7 @@ extension Stage2InspectionAcceptanceTests {
         XCTAssertEqual(messages.first?.data, "€\nsecond")
         XCTAssertEqual(messages.first?.event, "update")
         XCTAssertEqual(messages.first?.lastEventID, "evt-1")
-        XCTAssertTrue(release022ResponseEnds(raw).isEmpty)
-        XCTAssertTrue(release022ResponseBodyBytes(raw).isEmpty)
+        XCTAssertTrue(capturedResponseEnds(raw).isEmpty)
+        XCTAssertTrue(capturedResponseBytes(raw).isEmpty)
     }
 }

@@ -7,7 +7,7 @@ import XCTest
 import SwiftMITM
 import SwiftMITMInspection
 
-final class Stage2InspectionEvents: InspectionEventSink {
+final class InspectionEvents: InspectionEventSink {
     private let storage = NIOLockedValueBox<[InspectionEvent]>([])
 
     var events: [InspectionEvent] { storage.withLockedValue { $0 } }
@@ -22,34 +22,32 @@ final class Stage2InspectionEvents: InspectionEventSink {
             if predicate(current) {
                 return current
             }
-            guard clock.now < deadline else { throw Phase2FixtureError.deadlineExceeded }
+            guard clock.now < deadline else { throw FixtureError.deadlineExceeded }
             try await Task.sleep(for: .milliseconds(10))
         }
     }
 }
 
-struct Stage2WireContext {
+struct InspectionWire {
     let proxy: ProxyServer
-    let origin: Release022WireOrigin
+    let origin: WireOrigin
     let client: Channel
-    let received: Release022WireObservation
-    let raw: Release022Events
-    let inspected: Stage2InspectionEvents
+    let received: WireObservation
+    let raw: CaptureEvents
+    let inspected: InspectionEvents
     let inspector: HTTPInspector
 }
 
-func stage2WithInspectionWire(
+func withInspectionWire(
     controlRuntime: HTTPControlRuntime? = nil,
     controlEventSink: any HTTPControlEventSink? = nil,
     inspectionConfiguration: InspectionConfiguration? = nil,
-    admission: ResourceAdmissionController? = nil,
-    reusePolicy: HTTP1ReusePolicy? = nil,
-    body: (Stage2WireContext) async throws -> Void
+    body: (InspectionWire) async throws -> Void
 ) async throws {
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
-    let origin = Release022WireOrigin(group: group)
-    let raw = Release022Events()
-    let inspected = Stage2InspectionEvents()
+    let origin = WireOrigin(group: group)
+    let raw = CaptureEvents()
+    let inspected = InspectionEvents()
     let inspector = try HTTPInspector(
         configuration: try inspectionConfiguration ?? InspectionConfiguration(budget: InspectionMemoryBudget()),
         sink: inspected
@@ -63,19 +61,17 @@ func stage2WithInspectionWire(
         captureBodyLimit: 0,
         observationSink: inspector,
         controlRuntime: controlRuntime,
-        controlEventSink: controlEventSink,
-        admission: admission,
-        http1ReusePolicy: reusePolicy
+        controlEventSink: controlEventSink
     )
     var client: Channel?
     var workloadError: Error?
     do {
         try origin.start()
         let port = try await proxy.start(port: 0)
-        let received = Release022WireObservation()
-        let channel = try release022WireClient(group: group, port: port, observation: received)
+        let received = WireObservation()
+        let channel = try makeWireClient(group: group, port: port, observation: received)
         client = channel
-        let context = Stage2WireContext(
+        let context = InspectionWire(
             proxy: proxy,
             origin: origin,
             client: channel,
@@ -88,7 +84,7 @@ func stage2WithInspectionWire(
     } catch {
         workloadError = error
     }
-    await release022CloseWireClient(client)
+    await closeWireClient(client)
     do { try await proxy.stop() } catch { XCTFail("Proxy cleanup failed: \(error)") }
     origin.stop()
     let shutdown = await inspector.shutdown()
@@ -97,16 +93,6 @@ func stage2WithInspectionWire(
     if let workloadError { throw workloadError }
 }
 
-func stage2WriteChunk(_ bytes: [UInt8], origin: Release022WireOrigin) throws {
+func writeChunk(_ bytes: [UInt8], origin: WireOrigin) throws {
     try origin.write(Array("\(String(bytes.count, radix: 16))\r\n".utf8) + bytes + [13, 10])
-}
-
-func stage2ResponseCount(_ events: [CaptureEvent]) -> Int {
-    events.reduce(0) { count, event in
-        if case let .responseBodyChunk(_, _, byteCount) = event {
-            count + byteCount
-        } else {
-            count
-        }
-    }
 }

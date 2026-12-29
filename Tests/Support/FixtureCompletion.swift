@@ -1,7 +1,13 @@
 import NIOConcurrencyHelpers
 import NIOCore
 
-final class Phase2FixtureCompletion<Value: Sendable>: @unchecked Sendable {
+enum FixtureError: Error, Equatable {
+    case closedBeforeExpectedBytes
+    case deadlineExceeded
+    case exceededByteLimit
+}
+
+final class FixtureCompletion<Value: Sendable>: @unchecked Sendable {
     let futureResult: EventLoopFuture<Value>
 
     private let lock = NIOLock()
@@ -13,7 +19,7 @@ final class Phase2FixtureCompletion<Value: Sendable>: @unchecked Sendable {
         promise = eventLoop.makePromise()
         futureResult = promise.futureResult
         deadline = eventLoop.scheduleTask(in: timeout) { [weak self] in
-            self?.complete(.failure(Phase2FixtureError.deadlineExceeded))
+            self?.complete(.failure(FixtureError.deadlineExceeded))
         }
     }
 
@@ -27,4 +33,13 @@ final class Phase2FixtureCompletion<Value: Sendable>: @unchecked Sendable {
         deadline.cancel()
         promise.completeWith(result)
     }
+}
+
+func boundedWait<Value: Sendable>(
+    _ future: EventLoopFuture<Value>,
+    timeout: TimeAmount = .seconds(2)
+) throws -> Value {
+    let completion = FixtureCompletion<Value>(eventLoop: future.eventLoop, timeout: timeout)
+    future.whenComplete { completion.complete($0) }
+    return try completion.futureResult.wait()
 }

@@ -6,12 +6,9 @@ import X509
 
 import SwiftMITM
 
-final class PublicProxyWebSocketTests: XCTestCase {
+final class WebSocketProxyTests: XCTestCase {
     func testPublicProxyForwardsAndCapturesHTTP1WebSocketExchange() async throws {
-        try await assertPublicProxyWebSocketExchange(targetHost: "localhost")
-    }
-
-    private func assertPublicProxyWebSocketExchange(targetHost: String) async throws {
+        let targetHost = "localhost"
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
         let origin = try WebSocketTLSOriginServer(group: group, targetHost: targetHost)
         let mitmCA = try CertificateAuthority.generate().authority
@@ -182,16 +179,7 @@ final class PublicProxyWebSocketTests: XCTestCase {
     private func assertPeerIdentity(_ derBytes: [UInt8], targetHost: String) throws {
         let certificate = try Certificate(derEncoded: derBytes)
         let names = try XCTUnwrap(certificate.extensions.subjectAlternativeNames)
-        if (try? SocketAddress(ipAddress: targetHost, port: 0)) != nil {
-            XCTAssertEqual(names.count, 1)
-            guard case let .ipAddress(address) = names.first else {
-                return XCTFail("intercepted IPv4 leaf must use an IP-address SAN")
-            }
-            XCTAssertEqual(Array(address.bytes), [127, 0, 0, 1])
-            XCTAssertFalse(names.contains(.dnsName(targetHost)))
-        } else {
-            XCTAssertTrue(names.contains(.dnsName(targetHost)))
-        }
+        XCTAssertTrue(names.contains(.dnsName(targetHost)))
     }
 
     private func runBlocking<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
