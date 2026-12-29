@@ -1,7 +1,6 @@
 import Foundation
 import NIOCore
 import NIOHTTP1
-import SwiftMITMHTTP1Codec
 
 extension ProxyServer {
     public func replay(
@@ -138,14 +137,9 @@ extension ProxyServer {
         try await channel.setOption(ChannelOptions.maxMessagesPerRead, value: 1).get()
         let asyncChannel = try await channel.eventLoop
             .submit {
-                var encoder = BytePreservingHTTPRequestEncoder.Configuration()
-                encoder.automaticallySetFramingHeaders = false
                 try channel.pipeline.syncOperations.addHandlers([
-                    BytePreservingHTTPRequestEncoder(configuration: encoder),
-                    ByteToMessageHandler(BytePreservingHTTPResponseDecoder(
-                        leftOverBytesStrategy: .dropBytes,
-                        informationalResponseStrategy: .forward
-                    ))
+                    BytePreservingHTTPRequestEncoder(),
+                    ByteToMessageHandler(BytePreservingHTTPResponseDecoder(leftOverBytesStrategy: .dropBytes))
                 ])
                 return try NIOAsyncChannel<HTTPClientResponsePart, HTTPClientRequestPart>(
                     wrappingChannelSynchronously: channel,

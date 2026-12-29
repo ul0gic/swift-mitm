@@ -1,7 +1,6 @@
 import Foundation
 import NIOCore
 import NIOHTTP1
-import SwiftMITMHTTP1Codec
 
 extension ProxyServer {
     func configureExplicitInbound(
@@ -14,14 +13,9 @@ extension ProxyServer {
         return channel.eventLoop.makeCompletedFuture {
             let sync = channel.pipeline.syncOperations
             if case .explicitHTTP = ingress {
-                var configuration = BytePreservingHTTPResponseEncoder.Configuration()
-                configuration.automaticallySetFramingHeaders = false
-                let encoder = BytePreservingHTTPResponseEncoder(configuration: configuration)
+                let encoder = BytePreservingHTTPResponseEncoder()
                 try sync.addHandler(encoder, name: Self.encoderName)
-                let decoder = ByteToMessageHandler(BytePreservingHTTPRequestDecoder(
-                    leftOverBytesStrategy: .forwardBytes,
-                    responseEncoder: encoder
-                ))
+                let decoder = ByteToMessageHandler(BytePreservingHTTPRequestDecoder(responseEncoder: encoder))
                 try sync.addHandler(decoder, name: Self.decoderName)
             } else {
                 var configuration = HTTPResponseEncoder.Configuration()

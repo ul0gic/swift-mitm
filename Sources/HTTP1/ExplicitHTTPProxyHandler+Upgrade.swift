@@ -1,6 +1,5 @@
 import NIOCore
 import NIOHTTP1
-import SwiftMITMHTTP1Codec
 
 extension ExplicitHTTPProxyHandler {
     func establishCONNECT(_ exchange: Exchange) {

@@ -1,7 +1,6 @@
 import Foundation
 import NIOCore
 import NIOHTTP1
-import SwiftMITMHTTP1Codec
 
 extension ExplicitHTTPProxyHandler {
     final class Exchange {

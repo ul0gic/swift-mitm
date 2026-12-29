@@ -18,7 +18,7 @@ SwiftMITM is an embeddable MITM engine for macOS developer tools and authorized 
 
 For intercepted TLS over TCP, SwiftMITM buffers a fragmented ClientHello, selects HTTP/2 or HTTP/1.1 with the origin first, then replays the buffered bytes into the downstream TLS handler.
 
-Inspection happens before raw payload-retention limits. Original traffic and edited traffic remain separate representations. A narrow SwiftNIO codec patch preserves header-value octets. Explicit forwarding can still normalize whitespace and framing.
+Inspection happens before raw payload-retention limits. Original traffic and edited traffic remain separate representations. The HTTP/1 codec preserves header-value octets. Explicit forwarding can still normalize whitespace and framing.
 
 ## Quick start
 
@@ -67,6 +67,6 @@ If you use trusted PROXY v2 ingress, upgrade from 0.2.5 to 0.2.6 or later. Versi
 
 ## License
 
-SwiftMITM is [MIT licensed](LICENSE). Vendored SwiftNIO codec sources retain Apache 2.0 notices; llhttp retains its MIT license and the SwiftNIO wrapper's Apache 2.0 notices. See [Vendor/](Vendor/).
+SwiftMITM is [MIT licensed](LICENSE).
 
 [Contributing](CONTRIBUTING.md) · [Release notes](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) · [Support](SUPPORT.md) · [Report a vulnerability](SECURITY.md)

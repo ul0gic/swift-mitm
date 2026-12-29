@@ -42,7 +42,6 @@ let package = Package(
         .target(
             name: "SwiftMITM",
             dependencies: [
-                .target(name: "SwiftMITMHTTP1Codec"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOCore", package: "swift-nio"),
@@ -61,23 +60,6 @@ let package = Package(
                 .product(name: "X509", package: "swift-certificates")
             ],
             path: "Sources"
-        ),
-        .target(
-            name: "CSwiftMITMLLHTTP",
-            path: "Vendor/CSwiftMITMLLHTTP",
-            exclude: ["LICENSE.txt", "LICENSE-SwiftNIO.txt", "NOTICE-SwiftNIO.txt", "UPSTREAM.md"],
-            publicHeadersPath: "include",
-            cSettings: [.define("_GNU_SOURCE"), .define("LLHTTP_STRICT_MODE")]
-        ),
-        .target(
-            name: "SwiftMITMHTTP1Codec",
-            dependencies: [
-                .target(name: "CSwiftMITMLLHTTP"),
-                .product(name: "NIOCore", package: "swift-nio"),
-                .product(name: "NIOHTTP1", package: "swift-nio")
-            ],
-            path: "Vendor/SwiftMITMHTTP1Codec",
-            exclude: ["LICENSE.txt", "NOTICE-SwiftNIO.txt", "UPSTREAM.md"]
         ),
         .testTarget(
             name: "SwiftMITMTests",

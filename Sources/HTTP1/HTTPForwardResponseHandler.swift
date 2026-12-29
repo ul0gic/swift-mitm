@@ -1,6 +1,5 @@
 import NIOCore
 import NIOHTTP1
-import SwiftMITMHTTP1Codec
 
 final class HTTPForwardResponseHandler: ChannelInboundHandler, RemovableChannelHandler {
     typealias InboundIn = HTTPClientResponsePart
