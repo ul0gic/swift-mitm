@@ -18,21 +18,17 @@ extension ProxyServer {
                 configuration.automaticallySetFramingHeaders = false
                 let encoder = BytePreservingHTTPResponseEncoder(configuration: configuration)
                 try sync.addHandler(encoder, name: Self.encoderName)
-                try sync.addHandler(
-                    ByteToMessageHandler(BytePreservingHTTPRequestDecoder(
-                        leftOverBytesStrategy: .forwardBytes,
-                        responseEncoder: encoder
-                    )),
-                    name: Self.decoderName
-                )
+                let decoder = ByteToMessageHandler(BytePreservingHTTPRequestDecoder(
+                    leftOverBytesStrategy: .forwardBytes,
+                    responseEncoder: encoder
+                ))
+                try sync.addHandler(decoder, name: Self.decoderName)
             } else {
                 var configuration = HTTPResponseEncoder.Configuration()
                 configuration.automaticallySetFramingHeaders = false
                 try sync.addHandler(HTTPResponseEncoder(configuration: configuration), name: Self.encoderName)
-                try sync.addHandler(
-                    ByteToMessageHandler(HTTPRequestDecoder(leftOverBytesStrategy: .forwardBytes)),
-                    name: Self.decoderName
-                )
+                let decoder = ByteToMessageHandler(HTTPRequestDecoder(leftOverBytesStrategy: .forwardBytes))
+                try sync.addHandler(decoder, name: Self.decoderName)
             }
             let connectionID = UUID()
             if case .explicitHTTP = ingress {

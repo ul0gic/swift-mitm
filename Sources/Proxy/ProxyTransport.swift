@@ -304,10 +304,11 @@ extension ProxyServer {
             configuration.automaticallySetFramingHeaders = false
             let encoder = BytePreservingHTTPResponseEncoder(configuration: configuration)
             try inbound.pipeline.syncOperations.addHandler(encoder)
-            try inbound.pipeline.syncOperations.addHandler(ByteToMessageHandler(BytePreservingHTTPRequestDecoder(
+            let decoder = ByteToMessageHandler(BytePreservingHTTPRequestDecoder(
                 leftOverBytesStrategy: .forwardBytes,
                 responseEncoder: encoder
-            )))
+            ))
+            try inbound.pipeline.syncOperations.addHandler(decoder)
             var options = HTTPForwardOptions()
             options.correlationPolicy = correlationPolicy
             options.controlRuntime = controlRuntime
