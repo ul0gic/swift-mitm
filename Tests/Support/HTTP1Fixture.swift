@@ -6,7 +6,7 @@ import XCTest
 import SwiftMITM
 
 func withHTTP1Proxy(
-    transparent: Bool = false,
+    ingress: ProxyIngress = .explicitHTTP,
     captureLimit: Int = 65_536,
     admission: ResourceAdmissionController? = nil,
     body: (WireOrigin, Channel, WireObservation, CaptureEvents) throws -> Void
@@ -14,8 +14,6 @@ func withHTTP1Proxy(
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
     let origin = WireOrigin(group: group)
     let sink = CaptureEvents()
-    let ingress: ProxyIngress = transparent
-        ? .trustedProxyV2(try XCTUnwrap(TrustedProxyV2Ingress(trustedPeers: .loopback))) : .explicitHTTP
     let proxy = ProxyServer(
         certificateAuthority: try CertificateAuthority.generate().authority,
         sink: sink,
@@ -32,7 +30,7 @@ func withHTTP1Proxy(
         let received = WireObservation()
         let connection = try makeWireClient(group: group, port: port, observation: received)
         client = connection
-        if transparent {
+        if case .trustedProxyV2 = ingress {
             try sendProxyV2(on: connection, originPort: origin.port)
         }
         try body(origin, connection, received, sink)

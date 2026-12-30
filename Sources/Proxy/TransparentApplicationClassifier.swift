@@ -16,13 +16,13 @@ enum TransparentApplicationReadMode: Sendable {
     case manual
 }
 
-private enum HTTP1PrefixStatus {
+enum HTTP1PrefixStatus {
     case pending
     case recognized
     case notHTTP1
 }
 
-private struct IncrementalHTTP1PrefixInspector {
+struct IncrementalHTTP1PrefixInspector {
     private enum Phase {
         case method(hasBytes: Bool)
         case target(hasBytes: Bool)

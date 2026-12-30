@@ -238,49 +238,65 @@ struct IncrementalClientHelloInspector {
     }
 }
 
-final class PendingTLSReads: ChannelInboundHandler, RemovableChannelHandler {
+final class PendingTunnelReads: ChannelInboundHandler, RemovableChannelHandler {
     typealias InboundIn = ByteBuffer
 
-    let clientHello: EventLoopFuture<ClientHelloMetadata>
+    enum Application: Sendable {
+        case tls(ClientHelloMetadata)
+        case clearHTTP1
+    }
 
-    private let clientHelloPromise: EventLoopPromise<ClientHelloMetadata>
+    private enum State {
+        case removingCodecs
+        case classifying
+        case resolved
+        case released
+    }
+
+    private let application: EventLoopPromise<Application>
+    private var state = State.removingCodecs
     private var reads: [ByteBuffer] = []
     private var bufferedByteCount = 0
     private var readComplete = false
-    private var released = false
-    private var completed = false
-    private var inspector = IncrementalClientHelloInspector()
+    private lazy var tls = IncrementalClientHelloInspector()
+    private var http1 = IncrementalHTTP1PrefixInspector()
 
     init(eventLoop: EventLoop) {
-        clientHelloPromise = eventLoop.makePromise()
-        clientHello = clientHelloPromise.futureResult
+        application = eventLoop.makePromise()
     }
 
-    func readClientHello(on channel: Channel) -> EventLoopFuture<ClientHelloMetadata> {
-        guard !completed else { return clientHello }
+    func readApplication(on channel: Channel) -> EventLoopFuture<Application> {
+        guard state == .removingCodecs else { return application.futureResult }
+        state = .classifying
+        for buffer in reads {
+            inspect(buffer, on: channel)
+            guard state == .classifying else { return application.futureResult }
+        }
         return channel.setOption(ChannelOptions.autoRead, value: true)
-            .flatMap { [clientHello] in clientHello }
+            .flatMap { [application] in application.futureResult }
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        guard !released else {
+        guard state != .released else {
             context.fireChannelRead(data)
             return
         }
         let buffer = unwrapInboundIn(data)
-        guard
-            buffer.readableBytes <= ClientHelloALPNParser.maximumClientHelloBytes - bufferedByteCount else {
+        guard buffer.readableBytes > 0 else { return }
+        guard buffer.readableBytes <= ClientHelloALPNParser.maximumClientHelloBytes - bufferedByteCount else {
             failIfPending(ProxyALPNError.malformedClientHello)
             context.close(promise: nil)
             return
         }
         bufferedByteCount += buffer.readableBytes
         reads.append(buffer)
-        resolveClientALPNOffer(buffer: buffer, context: context)
+        if state == .classifying {
+            inspect(buffer, on: context.channel)
+        }
     }
 
     func channelReadComplete(context: ChannelHandlerContext) {
-        guard !released else {
+        guard state != .released else {
             context.fireChannelReadComplete()
             return
         }
@@ -288,15 +304,13 @@ final class PendingTLSReads: ChannelInboundHandler, RemovableChannelHandler {
     }
 
     func replay(on pipeline: ChannelPipeline) {
-        released = true
+        state = .released
         reads.forEach { pipeline.fireChannelRead($0) }
+        reads.removeAll(keepingCapacity: false)
         if readComplete {
             pipeline.fireChannelReadComplete()
         }
-        reads.removeAll(keepingCapacity: false)
-        inspector.removeAll()
-        bufferedByteCount = 0
-        readComplete = false
+        pipeline.syncOperations.removeHandler(self, promise: nil)
     }
 
     func channelInactive(context: ChannelHandlerContext) {
@@ -309,24 +323,33 @@ final class PendingTLSReads: ChannelInboundHandler, RemovableChannelHandler {
         context.fireErrorCaught(error)
     }
 
-    private func resolveClientALPNOffer(buffer: ByteBuffer, context: ChannelHandlerContext) {
-        guard !completed else { return }
+    private func inspect(_ buffer: ByteBuffer, on channel: Channel) {
+        let result: Application
         do {
-            guard let metadata = try inspector.append(buffer.readableBytesView) else { return }
-            completed = true
-            context.channel
-                .setOption(ChannelOptions.autoRead, value: false)
-                .map { metadata }
-                .cascade(to: clientHelloPromise)
+            if reads.first?.readableBytesView.first == 22 {
+                guard let metadata = try tls.append(buffer.readableBytesView) else { return }
+                tls.removeAll()
+                result = .tls(metadata)
+            } else {
+                switch http1.append(buffer.readableBytesView) {
+                case .pending: return
+                case .recognized: result = .clearHTTP1
+                case .notHTTP1: throw ProxyALPNError.malformedClientHello
+                }
+            }
+            state = .resolved
+            channel.setOption(ChannelOptions.autoRead, value: false)
+                .map { result }
+                .cascade(to: application)
         } catch {
             failIfPending(error)
-            context.close(promise: nil)
+            channel.close(promise: nil)
         }
     }
 
-    private func failIfPending(_ error: Error) {
-        guard !completed else { return }
-        completed = true
-        clientHelloPromise.fail(error)
+    func failIfPending(_ error: Error) {
+        guard state == .removingCodecs || state == .classifying else { return }
+        state = .resolved
+        application.fail(error)
     }
 }

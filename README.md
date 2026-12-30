@@ -29,7 +29,7 @@ Wait for the `listening` record. [Send a request](Examples/FirstCapture/README.m
 
 ## Choose what to capture
 
-- [HTTP/1 and HTTP/2](Sources/SwiftMITM.docc/CaptureEvents.md) report headers, body chunks, trailers and WebSocket frames. Use explicit proxy requests, HTTPS CONNECT, prior-knowledge HTTP/2 or a trusted PROXY v2 forwarder.
+- [HTTP/1 and HTTP/2](Sources/SwiftMITM.docc/CaptureEvents.md) report headers, body chunks, trailers and WebSocket frames. Use explicit proxy requests, HTTP or HTTPS through CONNECT, prior-knowledge HTTP/2 or a trusted PROXY v2 forwarder.
 - [HTTP/3](Sources/SwiftMITM.docc/HTTP3.md) reports ordered fields, body chunks and trailers through `HTTP3Event`. Direct your client to the UDP listener. A TCP proxy setting alone does not route QUIC traffic.
 - [Semantic inspection](Documentation/Inspection.md) adds SSE, gRPC, gRPC-Web, protobuf fields and WebSocket messages to TCP capture. Link `SwiftMITMInspection` alongside `SwiftMITM`. The inspector sees bytes before capture limits apply.
 - [HTTP controls](Documentation/ActiveDebugging.md) let you pause, edit or replace TCP requests and responses. You can also remap destinations, simulate delays and resets, replay requests and export HAR 1.2.

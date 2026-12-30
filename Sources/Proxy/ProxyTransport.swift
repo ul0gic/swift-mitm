@@ -27,7 +27,6 @@ extension ProxyServer {
     func configureDownstreamTLS(
         channel: Channel,
         upstream: ResolvedUpstreamConnection,
-        pendingReads: NIOLoopBound<PendingTLSReads>,
         tlsRuntime: ProxyTLSRuntime,
         failureHandler: NIOLoopBound<TransparentConnectionFailureHandler>
     ) -> EventLoopFuture<Void> {
@@ -50,8 +49,6 @@ extension ProxyServer {
                     makeALPNHandler(upstream: upstream, failureHandler: failureHandler),
                     position: .before(failureHandler.value)
                 )
-                pendingReads.value.replay(on: channel.pipeline)
-                _ = sync.removeHandler(pendingReads.value)
             }
     }
 

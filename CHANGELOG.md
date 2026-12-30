@@ -2,6 +2,12 @@
 
 This file lists changes to swift-mitm. The project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## 0.3.1 - 2026-12-29
+
+### Fixed
+
+- Forward and capture plain HTTP/1.x requests and WebSocket upgrades inside `CONNECT` tunnels on both explicit listeners. Preserve request bytes that arrive with `CONNECT`.
+
 ## 0.3.0 - 2026-12-29
 
 ### Added
