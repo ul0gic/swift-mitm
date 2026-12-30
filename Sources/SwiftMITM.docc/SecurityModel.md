@@ -32,6 +32,8 @@ The trusted PROXY v2 destination supplies the upstream route. TLS SNI can select
 
 ## TCP setup and capture limits
 
+For inspected `CONNECT` tunnels, the proxy buffers up to 64 KiB during setup. The TLS handshake deadline also covers the wait for the first HTTP request line or TLS ClientHello. A silent tunnel closes when the deadline expires.
+
 Transparent PROXY metadata is bounded to 4 KiB and 5 seconds by default. Application classification is bounded to 64 KiB and 1 second. `ProxyTimeoutPolicy` defaults to 10 seconds for upstream connection setup, 10 seconds for TLS handshakes, and 5 seconds for initial HTTP/2 SETTINGS. Invalid limits and deadlines are rejected by failable configuration initializers.
 
 The body limit applies to each HTTP direction and each WebSocket frame. Opaque data has a separate limit. Zero keeps counts without payloads. Captured headers can still contain credentials. See <doc:CaptureEvents>.

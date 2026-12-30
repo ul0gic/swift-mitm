@@ -8,7 +8,7 @@ The package requires Swift tools 6.4 and targets macOS 26 or later. Add swift-mi
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ul0gic/swift-mitm.git", from: "0.3.0")
+    .package(url: "https://github.com/ul0gic/swift-mitm.git", from: "0.3.1")
 ]
 ```
 
@@ -18,7 +18,7 @@ The same product includes experimental <doc:HTTP3> support on macOS 27 or later.
 
 SwiftPM resolves four transport forks even for TCP-only apps. If your app uses any of these packages directly, check the source and version requirements.
 
-| Package source | Version required by swift-mitm 0.3.0 |
+| Package source | Version required by swift-mitm 0.3.1 |
 |---|---|
 | [swift-nio-http3](https://github.com/ul0gic/swift-nio-http3) | `0.6.1-swift-mitm.1` |
 | [swift-nio-quic](https://github.com/ul0gic/swift-nio-quic) | `0.9.2-swift-mitm.1` |
@@ -36,9 +36,13 @@ Choose one ``ProxyIngress`` for each ``ProxyServer``. To use two modes at once, 
 | Mode | What the client sends | Destination |
 |---|---|---|
 | `.explicitConnect` (default) | HTTP `CONNECT` | Host and port in the tunnel request |
-| `.explicitHTTP` | HTTP/1.1 requests with an absolute `http` URI, or HTTPS `CONNECT` | Absolute URI or tunnel authority |
+| `.explicitHTTP` | HTTP/1.1 requests with an absolute `http` URI, or `CONNECT` | Absolute URI or tunnel authority |
 | `.priorKnowledgeHTTP2` | HTTP/2 without an HTTP/1 upgrade | One authority in ``HTTP2PriorKnowledgeIngress`` |
 | `.trustedProxyV2` | A PROXY v2 header from an authorized forwarder, then client traffic | Destination in the trusted header |
+
+Both explicit modes accept a TLS ClientHello or a clear HTTP/1.x request after `CONNECT`. The tunnel authority sets the destination. The proxy closes an unrecognized tunnel unless you selected pass-through for that authority.
+
+For a WebSocket upgrade, use the captured request scheme to identify the socket. An `http` request opens a `ws` socket. An `https` request opens a `wss` socket.
 
 ## Start an explicit CONNECT listener
 

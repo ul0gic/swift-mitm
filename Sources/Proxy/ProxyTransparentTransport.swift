@@ -227,7 +227,7 @@ extension ProxyServer {
         }
     }
 
-    private func bridgeClearHTTP1(
+    func bridgeClearHTTP1(
         inbound: Channel,
         upstream: ResolvedRawUpstreamConnection,
         failureHandler: NIOLoopBound<TransparentConnectionFailureHandler>

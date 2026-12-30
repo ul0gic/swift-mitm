@@ -4,10 +4,35 @@ import XCTest
 import SwiftMITM
 
 final class HTTP1ProxyTests: XCTestCase {
+    func testConnectForwardsAndCapturesClearHTTPInTheSameWrite() async throws {
+        for ingress in [ProxyIngress.explicitConnect, .explicitHTTP] {
+            try await withHTTP1Proxy(ingress: ingress) { origin, client, received, sink in
+                let authority = "127.0.0.1:\(origin.port)"
+                let connect = "CONNECT \(authority) HTTP/1.1\r\nHost: \(authority)\r\n\r\n"
+                let request = "GET /page HTTP/1.1\r\nHost: \(authority)\r\n\r\n"
+                try boundedWait(client.writeAndFlush(ByteBuffer(string: connect + request)))
+
+                let tunnel = try received.wait { $0.suffix(4) == [13, 10, 13, 10] }
+                XCTAssertTrue(tunnel.starts(with: "HTTP/1.1 200 ".utf8))
+                XCTAssertEqual(try origin.received.waitForBytes(request.utf8.count), Array(request.utf8))
+                let response = Array("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".utf8)
+                try origin.write(response)
+                XCTAssertEqual(try received.waitForBytes(tunnel.count + response.count), tunnel + response)
+
+                let events = try sink.wait { $0.contains(where: isResponseEnd) }
+                let requests = capturedRequests(events)
+                XCTAssertEqual(requests.map(\.scheme), ["http"])
+                XCTAssertEqual(requests.map(\.path), ["/page"])
+                XCTAssertEqual(capturedResponseEnds(events), requests.map(\.id))
+            }
+        }
+    }
+
     func testTransparentStreamLimitRefusesAnotherClientAndPreservesActiveResponse() async throws {
         let admission =
             ResourceAdmissionController(configuration: try ResourceAdmissionConfiguration(maximumStreams: 1))
-        try await withHTTP1Proxy(transparent: true, admission: admission) { origin, client, received, sink in
+        let ingress = ProxyIngress.trustedProxyV2(try XCTUnwrap(TrustedProxyV2Ingress(trustedPeers: .loopback)))
+        try await withHTTP1Proxy(ingress: ingress, admission: admission) { origin, client, received, sink in
             let request = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
             try boundedWait(client.writeAndFlush(ByteBuffer(string: request)))
             XCTAssertEqual(try origin.received.waitForBytes(request.utf8.count), Array(request.utf8))

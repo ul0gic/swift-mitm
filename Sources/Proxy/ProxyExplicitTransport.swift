@@ -185,7 +185,7 @@ extension ProxyServer {
             )
             return
         }
-        configureExplicitTLS(
+        configureInspectedTunnel(
             channel: channel,
             target: target,
             failureHandler: failureHandler,
@@ -194,7 +194,7 @@ extension ProxyServer {
         )
     }
 
-    private func configureExplicitTLS(
+    private func configureInspectedTunnel(
         channel: Channel,
         target: ConnectionTarget,
         failureHandler: NIOLoopBound<TransparentConnectionFailureHandler>,
@@ -206,20 +206,23 @@ extension ProxyServer {
             deadline: timeoutPolicy.tlsHandshakeDeadlineTimeAmount,
             setupToken: setupToken
         )
-        let pendingReads = PendingTLSReads(eventLoop: channel.eventLoop)
-        do {
-            try pipeline.syncOperations.addHandler(pendingReads, position: .before(failureHandler.value))
-        } catch {
-            setupToken.complete()
-            pipeline.fireErrorCaught(error)
-            channel.close(promise: nil)
-            return
+        let loop = channel.eventLoop
+        let pending = NIOLoopBound(PendingTunnelReads(eventLoop: loop), eventLoop: loop)
+        loop.makeCompletedFuture {
+            try pipeline.syncOperations.addHandler(pending.value, position: .before(failureHandler.value))
         }
-        let loopBoundPendingReads = NIOLoopBound(pendingReads, eventLoop: channel.eventLoop)
-        removeExplicitCodecs(channel: channel)
-            .flatMap { loopBoundPendingReads.value.readClientHello(on: channel) }
-            .flatMap { [self] metadata in
-                connectInspectedTLS(
+        .flatMap { [self] in removeExplicitCodecs(channel: channel) }
+        .flatMap { pending.value.readApplication(on: channel) }
+        .flatMap { [self] application -> EventLoopFuture<Void> in
+            switch application {
+            case .clearHTTP1:
+                failureHandler.value.updateStage(.connect)
+                return connectUpstreamRaw(target: target, on: channel.eventLoop, setupToken: setupToken)
+                    .flatMap { [self] upstream in
+                        bridgeClearHTTP1(inbound: channel, upstream: upstream, failureHandler: failureHandler)
+                    }
+            case let .tls(metadata):
+                return connectInspectedTLS(
                     metadata: metadata,
                     target: target,
                     tlsRuntime: tlsRuntime,
@@ -227,23 +230,27 @@ extension ProxyServer {
                     failureHandler: failureHandler,
                     on: channel.eventLoop
                 )
+                .flatMap { [self] upstream in
+                    configureDownstreamTLS(
+                        channel: channel,
+                        upstream: upstream,
+                        tlsRuntime: tlsRuntime,
+                        failureHandler: failureHandler
+                    )
+                }
             }
-            .flatMap { [self] upstream in
-                configureDownstreamTLS(
-                    channel: channel,
-                    upstream: upstream,
-                    pendingReads: loopBoundPendingReads,
-                    tlsRuntime: tlsRuntime,
-                    failureHandler: failureHandler
-                )
-            }
-            .flatMap { channel.setOption(ChannelOptions.autoRead, value: true) }
-            .flatMap { failureHandler.value.handoffFuture(on: channel.eventLoop) }
-            .always { _ in setupToken.complete() }
-            .whenFailure { error in
-                pipeline.fireErrorCaught(error)
-                channel.close(promise: nil)
-            }
+        }
+        .flatMap {
+            pending.value.replay(on: pipeline)
+            return channel.setOption(ChannelOptions.autoRead, value: true)
+        }
+        .flatMap { failureHandler.value.handoffFuture(on: channel.eventLoop) }
+        .always { _ in setupToken.complete() }
+        .whenFailure { error in
+            pending.value.failIfPending(error)
+            pipeline.fireErrorCaught(error)
+            channel.close(promise: nil)
+        }
     }
 
     func connectInspectedTLS(
